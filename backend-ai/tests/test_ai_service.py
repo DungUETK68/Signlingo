@@ -356,3 +356,97 @@ def test_tc_ai_09_upload_video_and_custom_words_crud(isolated_ai_env):
     assert del_res.status_code == 200
     assert del_res.json()["deleted_id"] == "w-custom-test-1"
     assert client.get("/api/words").json() == []
+
+
+def test_tc_ai_10_benchmark_cache_fuzzy_slug_and_fallback(isolated_ai_env):
+    """TC-AI-10: Kiểm tra bộ nhớ đệm BENCHMARK_CACHE, khớp mờ theo chuỗi con và fallback mẫu đầu tiên."""
+    # Gọi lần 1 nạp từ ổ đĩa, lần 2 lấy trực tiếp từ BENCHMARK_CACHE
+    seq1, meta1 = ai_main.get_word_benchmark("cam_on")
+    seq2, meta2 = ai_main.get_word_benchmark("cam_on")
+    assert seq1 is seq2
+    assert meta1["word"] == "Cảm ơn"
+
+    # Khớp mờ theo chuỗi con ("vsl_cam_on_chuan" chứa "cam_on")
+    _, meta_fuzzy = ai_main.get_word_benchmark("vsl_cam_on_chuan")
+    assert meta_fuzzy["slug"] == "cam_on"
+
+    # Từ chưa có file riêng nhưng thư mục có benchmark -> fallback về mẫu đầu tiên có sẵn
+    seq_fb, _ = ai_main.get_word_benchmark("tu_hoan_toan_khac_biet")
+    assert seq_fb is not None
+
+
+def test_tc_ai_11_static_sign_and_intermediate_scoring_tiers(tmp_path, monkeypatch):
+    """TC-AI-11: Kiểm tra chấm điểm ký hiệu tĩnh (đứng yên giữ dáng tay) và các bậc điểm trung gian."""
+    bench_dir = tmp_path / "static_bench"
+    bench_dir.mkdir()
+    monkeypatch.setattr(ai_main, "BENCHMARKS_DIR", str(bench_dir))
+    monkeypatch.setattr(ai_main, "BENCHMARK_CACHE", {})
+
+    # Tạo mẫu ký hiệu tĩnh "Số 5" (cổ tay đứng yên tại (0.60, 0.35), không vung tay)
+    static_ref = build_75_sequence(
+        num_frames=16,
+        right_start=(0.60, 0.35),
+        right_end=(0.60, 0.35),
+    )
+    np.save(bench_dir / "so_5_benchmark.npy", static_ref)
+    (bench_dir / "so_5_meta.json").write_text(
+        json.dumps({"word": "Số 5", "slug": "so_5", "fps": 25.0}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    client = TestClient(ai_main.app)
+
+    # 1. Người học giữ tĩnh đúng vị trí -> Đạt
+    r_good_static = client.post("/api/evaluate/so_5", json={"landmarks": static_ref.tolist()})
+    assert r_good_static.status_code == 200
+    assert r_good_static.json()["passed"] is True
+
+    # 2. Người học lệch nhẹ vị trí (bậc trung gian 0.16..0.26) và vung tay quá mạnh cho một từ tĩnh
+    noisy_static = build_75_sequence(
+        num_frames=16,
+        right_start=(0.60, 0.42),
+        right_end=(0.82, 0.52),
+    )
+    r_noisy = client.post("/api/evaluate/so_5", json={"landmarks": noisy_static.tolist()})
+    assert r_noisy.status_code == 200
+    assert r_noisy.json()["position_score"] < 90.0
+
+
+def test_tc_ai_12_corrupted_meta_resilience_and_validation_422(isolated_ai_env):
+    """TC-AI-12: Bỏ qua an toàn file _meta.json hỏng, tự sinh ID từ mới, file không đuôi .mp4 & chặn HTTP 422."""
+    client = isolated_ai_env["client"]
+    bench_dir = isolated_ai_env["bench_dir"]
+
+    # Ghi 1 file _meta.json bị lỗi cú pháp JSON -> /api/benchmarks vẫn hoạt động bình thường
+    (bench_dir / "broken_meta.json").write_text("{invalid_json", encoding="utf-8")
+    r_bench = client.get("/api/benchmarks")
+    assert r_bench.status_code == 200
+    assert r_bench.json()["total"] == 2
+
+    # Upload file không có phần mở rộng -> tự động gắn .mp4
+    r_up = client.post(
+        "/api/upload_video",
+        files={"file": ("webcam_blob", io.BytesIO(b"rawbytes"), "video/mp4")},
+    )
+    assert r_up.status_code == 200
+    assert r_up.json()["filename"].endswith(".mp4")
+
+    # Thêm từ mới không truyền id -> tự sinh id dạng w-custom-...
+    r_word = client.post(
+        "/api/words",
+        json={
+            "word": "Tự Sinh ID",
+            "topic": "daily",
+            "topicLabel": "Đời sống",
+            "dialect": "Toàn quốc",
+            "description": "Kiểm tra sinh mã tự động",
+            "videoFront": "/uploads/test.mp4",
+        },
+    )
+    assert r_word.status_code == 200
+    assert r_word.json()["word"]["id"].startswith("w-custom-")
+
+    # Gửi body thiếu trường landmarks bắt buộc -> Pydantic trả HTTP 422
+    r_invalid = client.post("/api/evaluate/cam_on", json={"wrong_field": []})
+    assert r_invalid.status_code == 422
+

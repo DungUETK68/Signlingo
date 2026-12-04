@@ -200,4 +200,38 @@ describe('ProgressService', () => {
     expect(board[9].league).toBe('Vàng');
     expect(board[10].league).toBe('Bạc');
   });
+
+  it('TC-PROG-06: Reset streak khi nghỉ quá 1 ngày, hoàn thành học phần ảo không lỗi khóa ngoại và truy vấn my-lessons / my-history', async () => {
+    const fiveDaysAgo = new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString().split('T')[0];
+    userRepo.findOne.mockResolvedValueOnce({
+      id: 'u-gap',
+      xp: 500,
+      streak: 9,
+      lastActiveDate: fiveDaysAgo,
+    });
+    reviewRepo.findOne.mockResolvedValueOnce(null);
+
+    const gapRes = await service.logPractice('u-gap', {
+      wordSlug: 'cam_on',
+      wordName: 'Cảm ơn',
+      score: 85,
+      isPassed: true,
+    });
+    expect(gapRes.streak).toBe(1);
+
+    // Học phần trắc nghiệm ảo ('act-theory-greeting') không phải UUID trong bảng lessons -> vẫn cộng +150 XP an toàn
+    lessonRepo.findOne.mockResolvedValueOnce(null);
+    userRepo.findOne.mockResolvedValueOnce({ id: 'u-gap', xp: 600 });
+    const actRes = await service.completeLesson('u-gap', {
+      lessonId: 'act-theory-greeting',
+      score: 100,
+    });
+    expect(actRes.bonusXp).toBe(150);
+    expect(actRes.totalXp).toBe(750);
+
+    progressRepo.find.mockResolvedValueOnce([{ id: 'up-1', completed: true }]);
+    logRepo.find.mockResolvedValueOnce([{ id: 'log-1', score: 90 }]);
+    expect(await service.getUserProgress('u-gap')).toHaveLength(1);
+    expect(await service.getPracticeHistory('u-gap', 5)).toHaveLength(1);
+  });
 });

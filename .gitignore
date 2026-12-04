@@ -111,3 +111,9 @@ scratch_*
 # AI Agent Guidelines
 AGENTS.md
 
+# Test & Coverage Artifacts
+**/__pycache__/
+coverage/
+backend-core/coverage/
+frontend/coverage/
+

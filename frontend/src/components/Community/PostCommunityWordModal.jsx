@@ -264,7 +264,7 @@ export default function PostCommunityWordModal({ isOpen, onClose, onSuccess }) {
               gap: '0.5rem',
               marginBottom: '1.25rem'
             }}>
-              <AlertCircle size={18} flexShrink={0} />
+              <AlertCircle size={18} style={{ flexShrink: 0 }} />
               <span>{errorMsg}</span>
             </div>
           )}

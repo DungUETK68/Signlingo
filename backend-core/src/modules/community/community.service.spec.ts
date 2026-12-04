@@ -159,4 +159,31 @@ describe('CommunityService (Crowd Voting & 80% Approval Flow)', () => {
     cwRepo.findOne.mockResolvedValueOnce(null);
     await expect(service.delete('cw-404')).rejects.toThrow(NotFoundException);
   });
+
+  it('TC-COMM-05: findAll ánh xạ userVote cho người đang đăng nhập, findMy, findOne và kiểm tra NotFoundException trên vote/approve/reject', async () => {
+    mockQb.getMany
+      .mockResolvedValueOnce([{ id: 'cw-1', word: 'Trà Đá' }]) // words list
+      .mockResolvedValueOnce([{ wordId: 'cw-1', voteType: VoteType.UP }]); // userVotes
+
+    const listWithUser = await service.findAll('u-1', 'trà', 'VOTING');
+    expect(listWithUser[0].userVote).toBe(VoteType.UP);
+
+    mockQb.getMany.mockResolvedValueOnce([{ id: 'cw-1', word: 'Trà Đá' }]);
+    const listGuest = await service.findAll(undefined, '', 'all');
+    expect(listGuest[0].userVote).toBeNull();
+
+    cwRepo.find.mockResolvedValueOnce([{ id: 'cw-my', word: 'Từ Của Tôi' }]);
+    expect(await service.findMy('u-1')).toHaveLength(1);
+
+    cwRepo.findOne.mockResolvedValueOnce({ id: 'cw-1', word: 'Trà Đá' });
+    voteRepo.findOne.mockResolvedValueOnce({ voteType: VoteType.DOWN });
+    const detail = await service.findOne('cw-1', 'u-1');
+    expect(detail.userVote).toBe(VoteType.DOWN);
+
+    cwRepo.findOne.mockResolvedValue(null);
+    await expect(service.findOne('missing')).rejects.toThrow(NotFoundException);
+    await expect(service.vote('missing', { voteType: 'UP' }, { id: 'u-1' })).rejects.toThrow(NotFoundException);
+    await expect(service.approve('missing')).rejects.toThrow(NotFoundException);
+    await expect(service.reject('missing')).rejects.toThrow(NotFoundException);
+  });
 });

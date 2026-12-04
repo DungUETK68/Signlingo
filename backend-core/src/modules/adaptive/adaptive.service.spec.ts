@@ -205,4 +205,50 @@ describe('AdaptiveService (6-Level SRS & Recommendations)', () => {
     expect(rec.weakWords[0].slug).toBe('xin_loi');
     expect(rec.advice).toContain('1 từ');
   });
+
+  it('TC-SRS-07: Sắp xếp thứ tự ưu tiên từ quá hạn lâu nhất lên trước, fallback nextReviewDate và làm giàu dữ liệu từ bảng Word', async () => {
+    const now = Date.now();
+    reviewRepo.find.mockResolvedValue([
+      {
+        id: 'newer',
+        wordSlug: 'xin_loi',
+        wordName: 'Xin lỗi',
+        memoryLevel: 1,
+        isMastered: false,
+        nextReviewAt: new Date(now - 1000),
+      },
+      {
+        id: 'older',
+        wordSlug: 'cam_on',
+        wordName: 'Cảm ơn',
+        memoryLevel: 0,
+        isMastered: false,
+        nextReviewAt: new Date(now - 50000),
+      },
+      {
+        id: 'date-fallback',
+        wordSlug: 'tam_biet',
+        wordName: 'Tạm biệt',
+        memoryLevel: 1,
+        isMastered: false,
+        nextReviewAt: null,
+        nextReviewDate: '2020-01-01',
+      },
+    ]);
+    wordRepo.findOne.mockResolvedValue({
+      slug: 'cam_on',
+      videoUrl: '/custom/cam_on_f.mp4',
+      videoLeft: '/custom/cam_on_l.mp4',
+      category: 'Giao tiếp',
+      meaning: 'Biết ơn',
+      usageTips: 'Chạm cằm',
+    });
+
+    const queue = await service.getDueReviewItems('u-1');
+    expect(queue).toHaveLength(3);
+    expect(queue[0].wordSlug).toBe('tam_biet'); // null nextReviewAt -> timestamp 0 lên đầu
+    expect(queue[1].wordSlug).toBe('cam_on');
+    expect(queue[1].videoUrl).toBe('/custom/cam_on_f.mp4');
+    expect(queue[2].wordSlug).toBe('xin_loi');
+  });
 });

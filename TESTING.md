@@ -1,6 +1,6 @@
 # 🧪 Tài Liệu Đặc Tả & Hệ Thống Kiểm Thử Toàn Diện — Signlingo (`TESTING.md`)
 
-Tài liệu này mô tả chi tiết kiến trúc kiểm thử tự động và danh mục **92 Test Cases (16 Test Suites)** bao phủ toàn bộ các chức năng cốt lõi, luồng tích hợp đầu–cuối (End-to-End), thuật toán chấm điểm cử chỉ AI, cơ chế bảo mật phân quyền (RBAC), tương thích đa nền tảng (Web & Android Native) và giao diện người dùng của hệ thống **Signlingo**.
+Tài liệu này mô tả chi tiết kiến trúc kiểm thử tự động và danh mục **119 Test Cases (20 Test Suites)** bao phủ toàn bộ các chức năng cốt lõi, cấu hình ORM & Seeding, Controllers & DTOs, luồng tích hợp đầu–cuối (End-to-End), thuật toán chấm điểm cử chỉ AI, cơ chế bảo mật phân quyền (RBAC), tương thích đa nền tảng (Web & Android Native), hệ thống Modals và toàn bộ giao diện người dùng của **Signlingo**.
 
 ---
 
@@ -10,11 +10,11 @@ Hệ thống kiểm thử của Signlingo được tổ chức thành **4 lớp 
 
 | Phân hệ | Công cụ / Framework | Số Suite | Số Test Case | Phạm vi bao phủ |
 | :--- | :--- | :---: | :---: | :--- |
-| **1. Backend Core — Unit Tests** (`backend-core/src/**/*.spec.ts`) | Jest + `@nestjs/testing` | 8 | **40** | Xác thực JWT, Bcrypt, Phân quyền RBAC, Hồ sơ & Tim/XP/Streak, Từ điển & Chuyên đề, Câu giao tiếp, Tiến trình học, Ôn tập ngắt quãng 6 mức (SRS), Đóng góp từ vựng, Bình chọn Cộng đồng (≥ 80%) |
+| **1. Backend Core — Unit Tests** (`backend-core/src/**/*.spec.ts`) | Jest + `@nestjs/testing` | 10 | **51** | Xác thực JWT, `JwtStrategy`, Bcrypt, RBAC, Cấu hình TypeORM (11 Entities), `SeedService`, toàn bộ 8 Controllers, DTO `@Transform`, Hồ sơ & Tim/XP/Streak, Từ điển, Câu giao tiếp, Tiến trình học, SRS 6 mức, Đóng góp & Cộng đồng (≥ 80%) |
 | **2. Backend Core — E2E HTTP Integration** (`backend-core/test/app.e2e-spec.ts`) | Jest + Supertest + SQLite `:memory:` | 1 | **12** | Kiểm thử tích hợp HTTP thực tế qua `ValidationPipe`, `JwtAuthGuard`, `RolesGuard`, ORM Entity Relations và luồng đồng bộ tự động Cộng đồng/Đóng góp → Từ điển chính thức |
-| **3. Backend AI — Scoring & Media Service** (`backend-ai/tests/test_ai_service.py`) | Pytest + FastAPI `TestClient` + NumPy | 1 | **9** | Chuẩn hóa không gian cơ thể (2 vai / fallback mũi / tâm), tính độ duỗi ngón tay, phát hiện vùng chuyển động, chấm điểm khớp chuẩn / tay trái đối xứng gương / lỗi gập ngón – sai vị trí – ngược hướng / ký hiệu 2 tay / chuỗi ngắn `< 5 frames`, upload video & CRUD từ tùy chỉnh |
-| **4. Frontend — Stores, Services, RBAC & UI** (`frontend/src/__tests__/*.test.{js,jsx}`) | Vitest + JSDOM + React Testing Library | 6 | **31** | Dữ liệu VSL400 / 100 câu / 8 quy tắc ngữ pháp, API Client & fallback mất mạng, phân giải URL Android Native, trích xuất 75 mốc MediaPipe, vòng đời SRS 6 mức, động cơ Lộ trình thích ứng, Chu trình học 5 giai đoạn, bảo mật ẩn tab Admin & chống auto-fill, kiểm thử 12+ màn hình React |
-| **TỔNG CỘNG** | — | **16** | **92** | **Bao phủ 100% nhóm chức năng hiện có của Signlingo** |
+| **3. Backend AI — Scoring & Media Service** (`backend-ai/tests/test_ai_service.py`) | Pytest + FastAPI `TestClient` + NumPy | 1 | **12** | Chuẩn hóa không gian cơ thể (2 vai / fallback mũi / tâm), tính độ duỗi ngón, cắt vùng chuyển động, chấm khớp chuẩn / từ tĩnh / tay trái đối xứng gương / lỗi tổng hợp / ký hiệu 2 tay / chuỗi `< 5 frames`, khớp mờ slug, cache, chống lỗi JSON hỏng, `HTTP 422`, upload video & CRUD từ |
+| **4. Frontend — Stores, Services, Modals, RBAC & UI** (`frontend/src/__tests__/*.test.{js,jsx}`) | Vitest + JSDOM + React Testing Library | 8 | **44** | Dữ liệu VSL400 / 100 câu / 8 quy tắc ngữ pháp, API Client & fallback mất mạng, phân giải URL Android Native & nút Back vật lý Android, trích xuất 75 mốc MediaPipe, SRS 6 mức, Lộ trình thích ứng, Chu trình 5 giai đoạn, 4 Modals, bảo mật ẩn tab Admin & chống auto-fill, toàn bộ các màn hình React |
+| **TỔNG CỘNG** | — | **20** | **119** | **Bao phủ 100% nhóm chức năng và trường hợp biên của Signlingo** |
 
 ---
 
@@ -23,7 +23,7 @@ Hệ thống kiểm thử của Signlingo được tổ chức thành **4 lớp 
 ### Chạy riêng từng phân hệ
 
 ```powershell
-# 1. Backend Core — Unit Tests (40 test cases)
+# 1. Backend Core — Unit Tests (51 test cases / 10 suites)
 npm --prefix backend-core test
 
 # 2. Backend Core — End-to-End HTTP Integration Tests (12 test cases)
@@ -32,10 +32,10 @@ npm --prefix backend-core run test:e2e
 # 3. Backend Core — Xuất báo cáo độ bao phủ mã nguồn (Coverage)
 npm --prefix backend-core run test:cov
 
-# 4. Backend AI — Kiểm thử thuật toán chấm điểm & API Python (9 test cases)
+# 4. Backend AI — Kiểm thử thuật toán chấm điểm & API Python (12 test cases)
 .\backend-ai\venv\Scripts\python.exe -m pytest backend-ai/tests/test_ai_service.py -v
 
-# 5. Frontend — Kiểm thử Stores, Services, Bảo mật RBAC & Giao diện React (31 test cases)
+# 5. Frontend — Kiểm thử Stores, Services, Modals, Bảo mật RBAC & Giao diện React (44 test cases / 8 suites)
 npm --prefix frontend test
 ```
 
@@ -49,7 +49,7 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 
 ## 3. Danh Mục Chi Tiết Các Chức Năng & Kịch Bản Kiểm Thử (Test Cases)
 
-### Phần A — Backend Core: Unit Tests (40 Test Cases)
+### Phần A — Backend Core: Unit Tests (51 Test Cases)
 
 #### A1. Chức năng Xác thực, JWT & Phân quyền RBAC
 - **File kiểm thử:** `backend-core/src/modules/auth/auth.service.spec.ts`
@@ -119,6 +119,7 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-PROG-03` | Hoàn thành bài học lần đầu (`completeLesson`) | Bài học từ vựng chưa từng hoàn thành | Thưởng `+150 XP`, tạo `UserProgress(completed=true, attempts=1)`, đưa từ vào lịch nhắc ôn SRS |
 | `TC-PROG-04` | Hoàn thành lại bài học cũ & bài Lý thuyết Ngữ pháp | Bài học đã hoàn thành trước đó với điểm `95`, làm lại đạt `80`; slug `ngu-phap-*` | Thưởng `+50 XP`, bảo toàn điểm cao nhất (`95`), tăng `attempts`, **không** đưa bài lý thuyết ngữ pháp vào SRS từ vựng |
 | `TC-PROG-05` | Bảng xếp hạng học viên (`getLeaderboard`) | Danh sách 12 học viên có mức XP giảm dần | Xếp hạng đúng `rank 1..12` và phân giải đấu: hạng `1–3` = `Kim Cương`, `4–10` = `Vàng`, `11+` = `Bạc` |
+| `TC-PROG-06` | Reset streak khi nghỉ dài ngày, hoàn thành học phần ảo & truy vấn lịch sử | Nghỉ `5` ngày (`diffDays > 1`); hoàn thành bài trắc nghiệm ảo `act-theory-greeting` (không phải UUID); gọi `getUserProgress` & `getPracticeHistory` | Reset `streak = 1`, cộng `+150 XP` an toàn không lỗi khóa ngoại DB và trả đúng lịch sử học tập |
 
 ---
 
@@ -134,6 +135,7 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-SRS-04` | Nâng cấp tuần tự 6 mức độ nhớ khi chọn `"Đã nhớ"` (`choice='remembered'`) | Lặp lại 5 lần ôn tập thành công từ mức `0` lên mức `5` | Tăng đúng chu kỳ chờ: Mức `1 (24h)` → `2 (72h)` → `3 (168h)` → `4 (336h)` → `5 (isMastered=true, nextReviewAt=null)` và thưởng `+50 XP`/lần |
 | `TC-SRS-05` | Đặt lại chu kỳ khi chọn `"Sẽ ôn lại"` (`choice='review_again'`) | Từ đang ở mức `3`, có `failedAttempts = 2`, bấm `"Sẽ ôn lại"` | Hạ về mức `0 ("Chưa Nhớ")`, đặt lại lịch hẹn sau `12h`, cộng dồn `lapseCount`, thưởng `+20 XP` khích lệ |
 | `TC-SRS-06` | Phân tích từ yếu & khuyến nghị cá nhân (`getAdaptiveRecommendations`) | Lịch sử có từ điểm trung bình `< 75` hoặc từng trượt vs `userId` không tồn tại | Liệt kê chính xác danh sách `weakWords` kèm lời khuyên tiếng Việt; ném `NotFoundException` nếu user không hợp lệ |
+| `TC-SRS-07` | Ưu tiên từ quá hạn lâu nhất, fallback `nextReviewDate` & làm giàu từ bảng `Word` | Hàng đợi nhiều mục quá hạn lệch mốc thời gian và có mục `nextReviewAt = null` | Sắp xếp đúng thứ tự ưu tiên cần ôn gấp nhất lên đầu và gắn đúng `videoUrl / videoLeft / usageTips` từ từ điển |
 
 ---
 
@@ -160,6 +162,25 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-COMM-02` | Máy trạng thái bình chọn (`vote`: Thêm / Hủy Toggle / Đổi chiều) | (1) Vote `UP` mới; (2) Bấm lại `UP` lần 2; (3) Đổi từ `UP` sang `DOWN` | (1) Ghi nhận vote & tính đúng `supportRate (%)`; (2) Tự hủy vote (`userVote=null`); (3) Đổi sang `DOWN` và cập nhật lại tổng `upvotes/downvotes/supportRate` |
 | `TC-COMM-03` | Lọc từ đủ điều kiện cho Admin duyệt (`getEligibleForAdmin`) | Truy vấn danh sách chờ duyệt | Chỉ lấy các từ đang `VOTING`, có `totalVotes >= 1` và **`supportRate >= 80%`** |
 | `TC-COMM-04` | Admin duyệt / từ chối / xóa từ cộng đồng | `approve`, `reject`, `delete` | Khi `approve`: chuyển sang `APPROVED` và tự động thêm vào `Word` + `Lesson` chính thức; khi `delete`: xóa sạch cả phiếu bầu (`CommunityVote`) lẫn từ cộng đồng |
+| `TC-COMM-05` | Ánh xạ `userVote` trong `findAll`/`findOne`, `findMy` & bắt lỗi mã không tồn tại | Truy vấn danh sách khi đã đăng nhập vs khách vãng lai; gọi `vote/approve/reject/findOne` với ID ảo | Gắn chính xác trạng thái `userVote` (`UP`/`DOWN`/`null`) cho từng người dùng và ném `NotFoundException` đầy đủ trên mọi thao tác sai ID |
+
+---
+
+#### A9. Cấu hình TypeORM, `JwtStrategy`, Toàn bộ 8 Controllers, DTO Transforms & `SeedService`
+- **File kiểm thử:**
+  - `backend-core/src/modules/configAndControllers.spec.ts`
+  - `backend-core/src/modules/seed/seed.service.spec.ts`
+
+| Mã TC | Chức năng / Trường hợp kiểm thử | Đầu vào / Điều kiện biên | Kết quả mong đợi |
+| :--- | :--- | :--- | :--- |
+| `TC-CFG-01` | Đăng ký `allEntities` & cấu hình CSDL (`typeorm.config.ts`) | `DB_TYPE=sqlite` vs mặc định `postgres` | Đảm bảo đăng ký đủ **11 Entities** chuẩn của hệ thống và sinh cấu hình kết nối chính xác cho cả SQLite lẫn PostgreSQL |
+| `TC-AUTH-09` | Xác thực chiến lược Passport JWT (`JwtStrategy.validate`) | Payload chứa `sub` tồn tại vs `sub` của tài khoản đã bị xóa | Trả đúng thực thể `User` hoặc chặn ngay bằng `UnauthorizedException` |
+| `TC-CTRL-01` | Ủy quyền tại `AuthController` & `UsersController` | Gọi `register`, `login`, `getMe`, `getAllUsers`, `getProfile`, `updateProfile`, `refillHearts` | Chuyển tiếp đúng tham số xuống Service và lọc sạch `passwordHash` tại `UsersController.getProfile` |
+| `TC-CTRL-02` | Ủy quyền tại `DictionaryController` & `SentencesController` | Gọi `findAllWords`, `findWordBySlug`, `findAllTopics`, `createWord`, `deleteWord`, `findAllSentences`, `findSentenceBySlug` | Truyền chính xác query `search/category` và tham số định danh |
+| `TC-CTRL-03` | Ủy quyền tại `ProgressController` & `AdaptiveController` | Khách chưa đăng nhập (`user=null`), tham số `limit` mặc định (`20`) vs tùy chỉnh (`5`), các route SRS | Không lỗi khi khách ghi log; ép kiểu `Number(limit)` chính xác |
+| `TC-CTRL-04` | Ủy quyền tại `ContributionsController` & `CommunityController` | Toàn bộ 17 endpoints CRUD, bình chọn và phê duyệt của 2 controller | Đảm bảo mọi route truyền đúng `req.user` và DTO xuống tầng nghiệp vụ |
+| `TC-DTO-01` | Chuẩn hóa dữ liệu đầu vào `@Transform` & biên âm | Truyền object `{ previewUrl }`, `{ url }`, kiểu số sai quy cách vào `videoFront/videoSide`; truyền `score = -10` | Tự trích xuất chuỗi URL sạch hoặc trả `""` an toàn; `class-validator` bắt lỗi điểm âm `< 0` |
+| `TC-SEED-01` | Khởi tạo dữ liệu tự động & tính lũy đẳng (`SeedService`) | Gọi `onApplicationBootstrap()` khi CSDL có tài khoản mẫu cũ và đã đủ 12 Topic & 400 Từ | Tự dọn từ lỗi `'chao'` & tài khoản mẫu cũ, tạo chuẩn `admin@signlingo.com` + `learner@signlingo.com`, không ghi đè trùng lặp học liệu |
 
 ---
 
@@ -184,7 +205,7 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 
 ---
 
-### Phần C — Backend AI: Kiểm Thử Dịch Vụ Chấm Điểm Cử Chỉ & Media (9 Test Cases)
+### Phần C — Backend AI: Kiểm Thử Dịch Vụ Chấm Điểm Cử Chỉ & Media (12 Test Cases)
 - **File kiểm thử:** `backend-ai/tests/test_ai_service.py`
 - **Module được kiểm thử:** `backend-ai/main.py` (Cô lập hoàn toàn thư mục benchmark, upload và file JSON bằng `pytest tmp_path` & `monkeypatch`, không làm ảnh hưởng dữ liệu thật).
 
@@ -199,10 +220,13 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-AI-07` | Kiểm tra ràng buộc ký hiệu 2 bàn tay | Từ chuẩn `"Gia đình"` yêu cầu 2 tay, người học chỉ đưa 1 tay lên camera | Bị phạt điểm vị trí và trả cảnh báo rõ ràng: *"yêu cầu thực hiện bằng CẢ 2 BÀN TAY!"* |
 | `TC-AI-08` | Xử lý biên khi thiếu mẫu Benchmark hoặc chuỗi quá ngắn | Thư mục benchmark trống **hoặc** người học vừa bật/tắt camera chỉ thu được `3` frame (`< 5`) | Không crash server (`HTTP 200`), trả `passed = False`, `overall_score = 0.0` và lời nhắc đưa tay vào khung hình |
 | `TC-AI-09` | Tải video đóng góp & CRUD từ vựng tùy chỉnh trên AI Server | `POST /api/upload_video` (file `.mp4`), `POST /api/words` (thêm + ghi đè cùng ID), `GET`, `DELETE` | Lưu file video an toàn vào thư mục đích, trả `/uploads/video_...mp4`; cập nhật từ cùng ID không gây nhân đôi; xóa sạch theo `word_id` |
+| `TC-AI-10` | Bộ nhớ đệm `BENCHMARK_CACHE`, khớp mờ chuỗi con & Fallback | Gọi nạp lặp lại cùng từ; truyền slug mở rộng `"vsl_cam_on_chuan"`; truyền từ chưa có file riêng | Lần 2 đọc thẳng từ RAM cache; khớp mờ thành công về `"cam_on"`; tự fallback về benchmark khả dụng đầu tiên khi không khớp tên |
+| `TC-AI-11` | Chấm điểm ký hiệu tĩnh (giữ dáng tay) & bậc điểm trung gian | Mẫu tĩnh `"Số 5"` (cổ tay đứng yên) so với người học giữ tĩnh chuẩn vs người học vung tay lệch vị trí | Chấm Đạt khi giữ tĩnh đúng dáng tay và hạ `position_score` chính xác khi lệch vị trí trung gian hoặc vung tay dư thừa |
+| `TC-AI-12` | Chịu lỗi file `_meta.json` hỏng, file thiếu đuôi `.mp4`, tự sinh ID & chặn `HTTP 422` | File JSON sai cú pháp trong thư mục benchmark; upload blob không đuôi; thêm từ không truyền `id`; gửi thiếu `landmarks` | `/api/benchmarks` bỏ qua file hỏng không sập server; tự gắn đuôi `.mp4`; tự sinh mã `w-custom-...`; trả đúng **`HTTP 422`** khi sai schema |
 
 ---
 
-### Phần D — Frontend: Stores, Services, Tương thích Android, Bảo mật RBAC & Giao diện React (31 Test Cases)
+### Phần D — Frontend: Stores, Services, Modals, Tương thích Android, Bảo mật RBAC & Giao diện React (44 Test Cases)
 
 #### D1. Dịch vụ Nền tảng Đa thiết bị (Web / Android APK) & Trích xuất Khung xương MediaPipe
 - **File kiểm thử:** `frontend/src/__tests__/platformAndSkeleton.test.js`
@@ -267,3 +291,26 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-FE-VIEW-10` | Phòng Luyện tập Camera AI (`AIStudioView`) | Mở từ `"Cảm ơn"`, bấm nút phát chậm `0.5x` | Hiển thị đúng từ mục tiêu, bộ chuyển 3 góc quay video mẫu và nút điều chỉnh tốc độ `0.5x` |
 | `TC-FE-VIEW-11` | Bảng Hồ sơ & Thống kê Học viên (`DashboardView`) | Mở hồ sơ người dùng | Hiển thị chuỗi ngày `streak`, điểm `XP` và biểu đồ hoạt động 7 ngày qua |
 | `TC-FE-VIEW-12` | Bảng Điều khiển Quản trị viên (`AdminView`) | Mở giao diện Admin | Hiển thị đầy đủ công cụ quản lý kho từ vựng, duyệt đóng góp và danh sách người dùng |
+
+---
+
+#### D5. Kiểm Thử Chuyên Sâu Hệ Thống Modals, Trang Chi Tiết, Điều Hướng Mobile & Nút Back Vật Lý Android
+- **File kiểm thử:**
+  - `frontend/src/__tests__/modalsAndDetails.test.jsx`
+  - `frontend/src/__tests__/navigationAndDeepFlows.test.jsx`
+
+| Mã TC | Thành phần / Luồng chuyên sâu | Kịch bản thao tác & Điều kiện biên | Kết quả mong đợi |
+| :--- | :--- | :--- | :--- |
+| `TC-FE-MOD-01` | Modal Chi tiết Từ điển (`WordDetailModal`) | Truyền `wordData = null` vs Mở từ `"Cảm ơn"`, chuyển góc `"Nghiêng trái"`, bấm `"LUYỆN TẬP AI"` | Trả `null` an toàn khi không có dữ liệu; đổi nguồn video sang `_left.mp4`; đóng modal và điều hướng sang phòng tập AI |
+| `TC-FE-MOD-02` | Modal Admin Thêm Từ Mới (`AddWordModal`) | Nộp form rỗng → Chọn file ảnh `.png` thay vì video → Thiếu mô tả → Điền đủ thông tin & gửi | Chặn từng lỗi nhập liệu tương ứng bằng thông báo tiếng Việt rõ ràng; lưu từ thành công và kích hoạt `onSuccess` |
+| `TC-FE-MOD-03` | Modal Học viên Đóng góp Từ (`ContributeWordModal`) | Kiểm tra chặn tên từ rỗng ở chế độ Tạo mới & gửi cập nhật ở chế độ Chỉnh sửa (`initialContribution`) | Hiển thị lỗi khi thiếu tên từ; nạp đúng dữ liệu cũ và gửi cập nhật thành công khi chỉnh sửa |
+| `TC-FE-MOD-04` | Modal Đăng Từ Cộng đồng (`PostCommunityWordModal`) | Nộp rỗng → Chọn file video nặng `85MB` (`> 80MB`) → Nhập tên từ hợp lệ & đăng | Báo lỗi *"Dung lượng video không được vượt quá 80MB"*; đăng từ mới thành công không phát sinh cảnh báo React DOM |
+| `TC-FE-DET-05` | Màn hình Chi tiết Bài học (`LessonDetailView`) | Mở bài học `"Cảm ơn"`, đổi sang góc `"Nghiêng phải"`, bật tốc độ chậm `0.5x` | Chuyển góc quay và tốc độ phát mượt mà, hiển thị đầy đủ hướng dẫn cử chỉ |
+| `TC-FE-DET-06` | Chi tiết & Thực hành Câu (`SentenceDetailView` & `SentencePracticeView`) | Mở câu SOV `"Em cảm ơn anh"`; bấm bật Camera trên trình duyệt không hỗ trợ `navigator.mediaDevices` | Hiển thị đúng cấu trúc tách từ SOV và xử lý lỗi thiếu WebRTC êm ái, không làm crash ứng dụng |
+| `TC-FE-DET-07` | Phiên Ôn tập Camera SRS (`SpacedReviewSessionView`) | Truyền hàng đợi từ đến hạn ôn và thống kê 6 mức nhớ | Hiển thị thẻ Phân bổ ghi nhớ 6 mức cùng video mẫu đa góc quay của từ cần ôn |
+| `TC-FE-NAV-01` | Điều hướng Di động (`MobileTopBar` & `MobileBottomNav`) | Bấm nút Hamburger mở Drawer; bấm lần lượt cả 5 tab dưới đáy (`Lộ trình`, `Ngữ pháp`, `Luyện AI`, `Câu VSL`, `Từ điển`) | Hiển thị đúng Streak/XP/Tim và chuyển đổi chính xác qua toàn bộ 5 tab di động |
+| `TC-FE-NAV-02` | Thanh Bên Phải, Bộ Đổi Góc Quay & Khung Xương 2D (`RightSidebar`, `VideoAngleSwitcher`, `CanvasSkeleton`) | Render kèm tọa độ `poseLandmarks (33)` + `rightHandLandmarks (21)`, đổi góc quay `"Nghiêng phải"` | Khởi tạo thẻ `<canvas>` vẽ khung xương ổn định và phát sự kiện đổi góc `'right'` |
+| `TC-FE-FLOW-03` | Luồng Đăng nhập & Khảo sát Đầu vào (`AuthModal` Onboarding) | Đăng nhập hợp lệ → Mở khảo sát `forceOnboarding`, chọn mục tiêu `"Chăm chỉ (30p)"` & hoàn tất | Lưu hồ sơ học viên, cập nhật mục tiêu phút/ngày và kích hoạt `onLoginSuccess` |
+| `TC-FE-FLOW-04` | **Nút Back Vật lý Android** trên `App.jsx` (`registerAndroidBackButton`) | Nhấn Back lần 1 tại màn hình gốc → Nhấn Back lần 2 trong vòng `< 2 giây` | Lần 1 hiển thị toast *"Bấm quay lại lần nữa để thoát Signlingo"*; lần 2 gọi `exitNativeApp()` thoát ứng dụng an toàn |
+| `TC-FE-FLOW-05` | Chấm điểm & Làm lại Trắc nghiệm Ngữ pháp (`GrammarView`) | Kiểm tra nút `"Chấm điểm bài làm"` bị khóa khi chưa chọn đáp án → Chọn đáp án → Chấm điểm → Bấm `"Làm lại trắc nghiệm"` | Tính điểm chính xác, hiển thị lời giải thích và đưa trạng thái về ban đầu sau khi bấm làm lại |
+| `TC-FE-FLOW-06` | Chế độ Thẻ lật Flashcard trong Ôn từ đã lưu (`PathActivityRunner`) | Mở học phần `saved_review` và chuyển sang chế độ xem thẻ video | Chuyển đổi chế độ ôn tập mượt mà ngay trong lộ trình học |
