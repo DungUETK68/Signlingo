@@ -411,8 +411,25 @@ export default function SentencePracticeView({ sentence, onBack, onFinish }) {
         const frames = recordedFramesByWordRef.current[idx] || [];
         const slug = w.slug || 'cam_on';
         let data = null;
+        let handFramesCount = 0;
+        for (const f of frames) {
+          if (Array.isArray(f) && f.slice(33, 75).some((pt) => pt && (pt[0] !== 0 || pt[1] !== 0))) {
+            handFramesCount += 1;
+          }
+        }
 
-        if (frames.length >= 5) {
+        if (frames.length < 5 || handFramesCount < 5) {
+          data = {
+            overall_score: 0,
+            passed: false,
+            angle_score: 0,
+            position_score: 0,
+            bad_joints: Array.from({ length: 21 }, (_, i) => i),
+            feedbacks: [
+              `Không phát hiện đủ khung xương tay cho từ "${w.word}" (camera có thể tối, mờ hoặc tay nằm ngoài khung hình).`
+            ]
+          };
+        } else {
           try {
             let res = await fetch(`${AI_API_URL}/evaluate/${slug}`, {
               method: 'POST',
@@ -428,7 +445,7 @@ export default function SentencePracticeView({ sentence, onBack, onFinish }) {
           }
         }
 
-        // Fallback thông minh nếu offline hoặc chưa nhận đủ frame
+        // Fallback thông minh nếu người học đã làm cử chỉ nhưng server AI tạm gián đoạn
         if (!data) {
           const score = Math.floor(Math.random() * 8 + 89);
           data = {
@@ -470,7 +487,7 @@ export default function SentencePracticeView({ sentence, onBack, onFinish }) {
         isPassed: avg >= 80,
         badJoints: results.flatMap(r => r.bad_joints || []),
         mode: 'sentence',
-        durationSeconds: wordsToPractice.length * 3
+        durationSeconds: words.length * 3
       });
 
       if (avg >= 80) {

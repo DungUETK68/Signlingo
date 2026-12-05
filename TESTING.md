@@ -1,6 +1,6 @@
 # 🧪 Tài Liệu Đặc Tả & Hệ Thống Kiểm Thử Toàn Diện — Signlingo (`TESTING.md`)
 
-Tài liệu này mô tả chi tiết kiến trúc kiểm thử tự động và danh mục **119 Test Cases (20 Test Suites)** bao phủ toàn bộ các chức năng cốt lõi, cấu hình ORM & Seeding, Controllers & DTOs, luồng tích hợp đầu–cuối (End-to-End), thuật toán chấm điểm cử chỉ AI, cơ chế bảo mật phân quyền (RBAC), tương thích đa nền tảng (Web & Android Native), hệ thống Modals và toàn bộ giao diện người dùng của **Signlingo**.
+Tài liệu này mô tả chi tiết kiến trúc kiểm thử tự động và danh mục **160 Test Cases (23 Test Suites)** bao phủ toàn bộ các chức năng cốt lõi, cấu hình ORM & Seeding, Controllers & DTOs, luồng tích hợp đầu–cuối (End-to-End), kịch bản bảo mật (JWT/RBAC/SQLi/Mass Assignment), thuật toán chấm điểm cử chỉ AI dưới điều kiện camera thực tế suy giảm (nhiễu, mờ, tối, quá gần, quá xa, ngồi lệch, khuất khớp xương, tọa độ `NaN`/`Inf`), cơ chế bảo vệ chống chấm đậu oan trên Frontend, tương thích đa nền tảng (Web & Android Native), hệ thống Modals và toàn bộ giao diện người dùng của **Signlingo**.
 
 ---
 
@@ -11,10 +11,10 @@ Hệ thống kiểm thử của Signlingo được tổ chức thành **4 lớp 
 | Phân hệ | Công cụ / Framework | Số Suite | Số Test Case | Phạm vi bao phủ |
 | :--- | :--- | :---: | :---: | :--- |
 | **1. Backend Core — Unit Tests** (`backend-core/src/**/*.spec.ts`) | Jest + `@nestjs/testing` | 10 | **51** | Xác thực JWT, `JwtStrategy`, Bcrypt, RBAC, Cấu hình TypeORM (11 Entities), `SeedService`, toàn bộ 8 Controllers, DTO `@Transform`, Hồ sơ & Tim/XP/Streak, Từ điển, Câu giao tiếp, Tiến trình học, SRS 6 mức, Đóng góp & Cộng đồng (≥ 80%) |
-| **2. Backend Core — E2E HTTP Integration** (`backend-core/test/app.e2e-spec.ts`) | Jest + Supertest + SQLite `:memory:` | 1 | **12** | Kiểm thử tích hợp HTTP thực tế qua `ValidationPipe`, `JwtAuthGuard`, `RolesGuard`, ORM Entity Relations và luồng đồng bộ tự động Cộng đồng/Đóng góp → Từ điển chính thức |
-| **3. Backend AI — Scoring & Media Service** (`backend-ai/tests/test_ai_service.py`) | Pytest + FastAPI `TestClient` + NumPy | 1 | **12** | Chuẩn hóa không gian cơ thể (2 vai / fallback mũi / tâm), tính độ duỗi ngón, cắt vùng chuyển động, chấm khớp chuẩn / từ tĩnh / tay trái đối xứng gương / lỗi tổng hợp / ký hiệu 2 tay / chuỗi `< 5 frames`, khớp mờ slug, cache, chống lỗi JSON hỏng, `HTTP 422`, upload video & CRUD từ |
-| **4. Frontend — Stores, Services, Modals, RBAC & UI** (`frontend/src/__tests__/*.test.{js,jsx}`) | Vitest + JSDOM + React Testing Library | 8 | **44** | Dữ liệu VSL400 / 100 câu / 8 quy tắc ngữ pháp, API Client & fallback mất mạng, phân giải URL Android Native & nút Back vật lý Android, trích xuất 75 mốc MediaPipe, SRS 6 mức, Lộ trình thích ứng, Chu trình 5 giai đoạn, 4 Modals, bảo mật ẩn tab Admin & chống auto-fill, toàn bộ các màn hình React |
-| **TỔNG CỘNG** | — | **20** | **119** | **Bao phủ 100% nhóm chức năng và trường hợp biên của Signlingo** |
+| **2. Backend Core — E2E HTTP Integration** (`backend-core/test/*.e2e-spec.ts`) | Jest + Supertest + SQLite `:memory:` | 2 | **20** | Kiểm thử tích hợp HTTP thực tế qua `ValidationPipe`, `JwtAuthGuard`, `RolesGuard`, ma trận phân quyền RBAC 403, chống JWT giả mạo, SQL Injection, Mass Assignment (`role: ADMIN`), ranh giới 75% vs 80% bình chọn Cộng đồng, chu kỳ đủ 6 mức SRS và vòng đời Đóng góp |
+| **3. Backend AI — Scoring, Media & Camera Conditions** (`backend-ai/tests/test_*.py`) | Pytest + FastAPI `TestClient` + NumPy | 2 | **32** | Thuật toán chuẩn hóa không gian, đối xứng tay trái, ký hiệu tĩnh/2 tay, CRUD & upload video, và **20 kịch bản điều kiện Camera thực tế** (nhiễu rung nhẹ/mạnh, gai tọa độ, mờ rớt 35%/90% frame, tốc độ nhanh/chậm, tối đen/bị che, thiếu sáng, ngồi quá gần/quá xa/lệch khung hình, mất 1 vai, khuất ngón tay, `NaN`/`Inf`, sai chiều shape) |
+| **4. Frontend — Stores, Services, AI Camera, Modals & UI** (`frontend/src/__tests__/*.test.{js,jsx}`) | Vitest + JSDOM + React Testing Library | 9 | **57** | Dữ liệu VSL400 / 100 câu / 8 quy tắc ngữ pháp, API Client & offline resilience, Web/Android Native & nút Back vật lý, trích xuất 75 mốc MediaPipe, Fallback camera 3 cấp độ & chuyển đa camera, 4 lỗi quyền/phần cứng camera, **chặn chấm đậu oan khi camera tối/không thấy tay** trên cả luyện từ và luyện câu, chịu lỗi mất mạng AI, SRS 6 mức, 4 Modals, bảo mật RBAC & toàn bộ màn hình React |
+| **TỔNG CỘNG** | — | **23** | **160** | **Bao phủ toàn diện chức năng, biên dữ liệu, bảo mật và điều kiện camera AI thực tế của Signlingo** |
 
 ---
 
@@ -26,23 +26,23 @@ Hệ thống kiểm thử của Signlingo được tổ chức thành **4 lớp 
 # 1. Backend Core — Unit Tests (51 test cases / 10 suites)
 npm --prefix backend-core test
 
-# 2. Backend Core — End-to-End HTTP Integration Tests (12 test cases)
+# 2. Backend Core — End-to-End HTTP Integration & Security Tests (20 test cases / 2 suites)
 npm --prefix backend-core run test:e2e
 
 # 3. Backend Core — Xuất báo cáo độ bao phủ mã nguồn (Coverage)
 npm --prefix backend-core run test:cov
 
-# 4. Backend AI — Kiểm thử thuật toán chấm điểm & API Python (12 test cases)
-.\backend-ai\venv\Scripts\python.exe -m pytest backend-ai/tests/test_ai_service.py -v
+# 4. Backend AI — Kiểm thử thuật toán chấm điểm, Media & 20 kịch bản Camera suy giảm (32 test cases / 2 suites)
+.\backend-ai\venv\Scripts\python.exe -m pytest backend-ai/tests/ -v
 
-# 5. Frontend — Kiểm thử Stores, Services, Modals, Bảo mật RBAC & Giao diện React (44 test cases / 8 suites)
+# 5. Frontend — Kiểm thử Stores, Services, Camera AI, Modals, Bảo mật RBAC & Giao diện React (57 test cases / 9 suites)
 npm --prefix frontend test
 ```
 
-### Chạy kiểm tra tổng thể toàn dự án (All Tests + Sanity Build)
+### Chạy kiểm tra tổng thể toàn dự án (All 160 Tests + Sanity Build)
 
 ```powershell
-npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend-core run test:e2e; .\backend-ai\venv\Scripts\python.exe -m pytest backend-ai/tests/test_ai_service.py -v; npm --prefix backend-core run build; npm --prefix frontend run build
+npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend-core run test:e2e; .\backend-ai\venv\Scripts\python.exe -m pytest backend-ai/tests/ -v; npm --prefix backend-core run build; npm --prefix frontend run build
 ```
 
 ---
@@ -184,8 +184,10 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 
 ---
 
-### Phần B — Backend Core: End-to-End HTTP Integration Suite (12 Test Cases)
-- **File kiểm thử:** `backend-core/test/app.e2e-spec.ts`
+### Phần B — Backend Core: End-to-End HTTP Integration & Security Suites (20 Test Cases)
+- **File kiểm thử:**
+  - `backend-core/test/app.e2e-spec.ts` (`TC-E2E-01` → `TC-E2E-12`)
+  - `backend-core/test/edge-cases.e2e-spec.ts` (`TC-E2E-13` → `TC-E2E-20`)
 - **Môi trường:** Khởi chạy ứng dụng NestJS thật với `ValidationPipe` toàn cục, `JwtStrategy`, `RolesGuard` và cơ sở dữ liệu quan hệ SQLite `:memory:` chứa đủ 11 Entities của `typeorm.config.ts`.
 
 | Mã TC | Endpoint & Luồng tích hợp kiểm thử | Kịch bản kiểm thử thực tế | Kết quả mong đợi |
@@ -202,10 +204,20 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-E2E-10` | `/api/adaptive/sync-words`, `/review-queue`, `/review-result`, `/memory-overview`, `/recommendations` | Đồng bộ từ đã lưu quá 12h → Kiểm tra vào hàng đợi đến hạn → Nộp kết quả `"remembered"` | Từ xuất hiện trong `review-queue`, sau khi nộp tăng lên `memoryLevel = 1`, cập nhật phân bổ 6 mức nhớ và khuyến nghị học tập |
 | `TC-E2E-11` | Luồng khép kín `Contributions` → `Dictionary` | Học viên gửi đóng góp `"Bánh Chưng"` (kèm transform object video) → Học viên tự duyệt (`403`) → Admin duyệt (`200`) | Học viên bị chặn tự duyệt; sau khi Admin duyệt, gọi `GET /api/words/banh_chung` trả về **`HTTP 200`** từ chính thức |
 | `TC-E2E-12` | Luồng khép kín `Community` → Bình chọn `≥ 80%` → `Admin Eligible` → `Approve` | Đăng từ `"Cà Phê Muối"` → Vote sai kiểu (`400`) → 2 học viên vote `UP` (`100%`) → Admin lấy `/admin/eligible` & duyệt | Từ đạt `100%` ủng hộ tự lọt vào danh sách đủ điều kiện của Admin và được phê duyệt thành từ chính thức |
+| `TC-E2E-13` | Bảo mật JWT & Chống SQL Injection trên các API tìm kiếm | Truyền JWT giả mạo / sai chữ ký (`401`); truyền payload `' OR '1'='1' -- ; DROP TABLE users;` vào `?search=` của `/words`, `/community`, `/contributions` | Chặn tuyệt đối token giả bằng **`HTTP 401`**; truy vấn tham số hóa trả `[]` an toàn, bảng `users` hoàn toàn nguyên vẹn |
+| `TC-E2E-14` | Biên lỗi `Dictionary` & `Sentences` | Thiếu `videoUrl` (`400`), tạo trùng `slug` (`409`), xóa từ ID không tồn tại (`404`), lọc câu theo chủ đề lạ (`[]`), tìm câu slug lạ (`404`) | Mọi điều kiện biên trả đúng mã trạng thái HTTP chuẩn và không làm rò rỉ stack trace |
+| `TC-E2E-15` | Ma trận phân quyền RBAC 403 & `PATCH /api/users/profile` rỗng | `LEARNER` gọi `DELETE /words/:id`, `GET /contributions`, `PATCH /contributions/:id/reject`, `DELETE /contributions/:id`, `PATCH /community/:id/reject`; cập nhật hồ sơ với `{}` | Toàn bộ 5 đặc quyền quản trị trả **`HTTP 403 Forbidden`**; cập nhật rỗng `{}` giữ nguyên thông tin cũ không gây ghi đè `null` |
+| `TC-E2E-16` | Ranh giới chính xác tỉ lệ bình chọn Cộng đồng `75%` vs `80%` | 5 học viên bình chọn từ `"Kỹ sư phần mềm"` (kèm `@Transform` object `videoFront`): `3 UP + 1 DOWN = 75%` → thêm `1 UP = 80%` → hủy toggle `1 UP` tụt lại `75%` | Tại `75%`: **không** xuất hiện trong `/admin/eligible`; tại đúng `80%`: **xuất hiện**; sau khi hủy phiếu tụt `75%`: **ẩn khỏi danh sách chờ duyệt** |
+| `TC-E2E-17` | Chu kỳ đầy đủ 6 mức Adaptive SRS qua HTTP | Chặn `choice` sai (`400`); đồng bộ từ mới → 5 lần gửi `"remembered"` (`Level 0 → 5`, `isMastered=true`) → 1 lần gửi `"review_again"` | Thăng cấp tuần tự đủ `1..5`, đánh dấu thành thạo ở mức 5; khi quên và bấm `"review_again"`, hạ về mức `0` và tăng `lapseCount` |
+| `TC-E2E-18` | Vòng đời đầy đủ `Contributions` & cô lập dữ liệu học viên | Học viên 1 tạo đóng góp → Kiểm tra cô lập `/contributions/my` với Học viên 2 → Chỉnh sửa → Admin từ chối (`REJECTED`) → Admin xóa → `GET /:id` (`404`) | Học viên 2 không thấy bản đóng góp riêng tư của Học viên 1; chuyển trạng thái `REJECTED` chính xác và xóa sạch khỏi CSDL |
+| `TC-E2E-19` | `Progress` khách vãng lai (`Guest`) & bảo toàn kỷ lục điểm bài học | Khách không token gọi `POST /api/progress/practice-log`; Học viên hoàn thành bài lần 1 đạt `95` điểm, lần 2 đạt `70` điểm | Khách vẫn ghi log thành công với `xpGained = 0`; học viên bảo toàn điểm cao nhất **`95`** (không bị ghi đè xuống `70`) và `attempts = 2` |
+| `TC-E2E-20` | Chống leo thang đặc quyền Mass Assignment & sai thông tin đăng nhập | Đăng ký gửi kèm `role: "ADMIN"`, `xp: 999999`; đăng nhập sai mật khẩu / email không tồn tại | `ValidationPipe(whitelist: true)` tước bỏ hoàn toàn `role` & `xp` → tài khoản vẫn là **`LEARNER` (`xp = 0`)**; sai thông tin trả **`HTTP 401`** |
 
 ---
 
-### Phần C — Backend AI: Kiểm Thử Dịch Vụ Chấm Điểm Cử Chỉ & Media (12 Test Cases)
+### Phần C — Backend AI: Kiểm Thử Dịch Vụ Chấm Điểm Cử Chỉ, Media & Điều Kiện Camera Thực Tế (32 Test Cases)
+
+#### C1. Thuật toán Cốt lõi, Media & Độ Bền API (12 Test Cases)
 - **File kiểm thử:** `backend-ai/tests/test_ai_service.py`
 - **Module được kiểm thử:** `backend-ai/main.py` (Cô lập hoàn toàn thư mục benchmark, upload và file JSON bằng `pytest tmp_path` & `monkeypatch`, không làm ảnh hưởng dữ liệu thật).
 
@@ -226,7 +238,36 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 
 ---
 
-### Phần D — Frontend: Stores, Services, Modals, Tương thích Android, Bảo mật RBAC & Giao diện React (44 Test Cases)
+#### C2. Kiểm Thử Chuyên Sâu Điều Kiện Camera AI Suy Giảm & Tư Thế Người Học Thực Tế (20 Test Cases)
+- **File kiểm thử:** `backend-ai/tests/test_ai_camera_conditions.py`
+- **Mục tiêu:** Mô phỏng đầy đủ các tình huống camera chất lượng kém và tư thế ngồi không chuẩn ngoài thực tế để đảm bảo thuật toán **ổn định trước nhiễu nhẹ / sai khác khoảng cách**, nhưng **từ chối dứt khoát và trả lời khuyên tiếng Việt chính xác** khi dữ liệu không đủ điều kiện chấm.
+
+| Mã TC | Nhóm kịch bản Camera / Khung xương | Đầu vào mô phỏng | Kết quả mong đợi |
+| :--- | :--- | :--- | :--- |
+| `TC-AICAM-01` | Camera nhiễu hạt / rung nhẹ (Webcam phổ thông) | Nhiễu Gaussian `σ = 0.008` lên toàn bộ 75 mốc tọa độ | Vẫn ổn định, chấm **`passed = True`** (`overall_score >= 82.0`) |
+| `TC-AICAM-02` | Camera nhiễu nặng / rung tay dữ dội | Nhiễu Gaussian cường độ lớn `σ = 0.14` phá vỡ cấu trúc bàn tay | Phát hiện sai lệch hình dạng, chấm **`passed = False`** (`overall_score < 80.0`) |
+| `TC-AICAM-03` | Đột biến gai tọa độ (MediaPipe Tracking Glitch) | `3` khung hình giữa chuỗi bị nhảy vọt tọa độ đột ngột (`+0.55`) | Không gây crash hay `NaN`, chấm điểm ổn định và vẫn xử lý trọn vẹn |
+| `TC-AICAM-04` | Camera mờ / FPS thấp rớt `35%` khung hình | `35%` số frame bị mất hoàn toàn tọa độ tay (`[0,0,0]`) do motion blur | Thuật toán lọc khung hình rỗng, vẫn nhận diện đúng phần hợp lệ (`passed = True`) |
+| `TC-AICAM-05` | Camera quá mờ / rớt `90%` khung hình bàn tay | Chỉ giữ `2/20` frame có tay (`< 3` frame hợp lệ tối thiểu) | Chặn chấm bừa, trả **`passed = False`**, `overall_score = 0.0`, kèm cảnh báo ánh sáng/rõ tay |
+| `TC-AICAM-06` | Thực hiện ký hiệu tốc độ nhanh (`8` frames) và chậm (`50` frames) | Co chuỗi 20 frame xuống `8` frame (`2.5x`) và kéo dài lên `50` frame (`0.4x`) | FastDTW căn chỉnh trục thời gian bất biến tốc độ → cả 2 đều chấm **`passed = True`** |
+| `TC-AICAM-07` | **Camera tối đen / che ống kính** (`all-zero`) | Toàn bộ `20 × 75 × 3` tọa độ đều bằng `0.0` | **Tuyệt đối không chấm đậu oan**: `overall_score = 0.0`, `passed = False`, `bad_joints = 0..20`, cảnh báo tối/che ống kính |
+| `TC-AICAM-08` | **Ánh sáng yếu — chỉ thấy bóng thân/vai, mất hoàn toàn 2 tay** | Pose (33 mốc) đầy đủ nhưng toàn bộ 42 mốc 2 bàn tay đều `[0,0,0]` | `overall_score = 0.0`, `passed = False`, yêu cầu bổ sung ánh sáng và đưa tay rõ vào khung hình |
+| `TC-AICAM-09` | **Ngồi gần camera** (tỉ lệ phóng đại `1.6x`, vẫn đủ 2 vai) | Nhân phóng đại quanh tâm thân người `scale = 1.6` | Bất biến tỉ lệ nhờ chuẩn hóa theo độ rộng 2 vai → **`passed = True`** (`>= 85.0`) |
+| `TC-AICAM-10` | **Ngồi quá gần** (mất hoàn toàn vai & đầu khỏi khung hình) | Mất 33 mốc Pose (`[0,0,0]`), bàn tay phóng đại sát ống kính & lệch tâm | Trả **`passed = False`** kèm chẩn đoán *"Khung hình chưa thấy rõ hai vai (ngồi quá gần hoặc lệch camera)"* |
+| `TC-AICAM-11` | **Ngồi hơi xa** (thu nhỏ `0.55x`, khoảng cách vai `0.165`) | Thu nhỏ quanh tâm `scale = 0.55` | Vẫn nằm trong vùng chuẩn hóa tốt → **`passed = True`** |
+| `TC-AICAM-12` | **Ngồi quá xa** (thu nhỏ `0.2x`, khoảng cách vai `0.06` + nhiễu lượng tử pixel) | Phóng nhỏ cực đoan kèm nhiễu lượng tử hóa camera khoảng cách xa | Chấm **`passed = False`** và trả cảnh báo *"bạn đang ngồi quá xa camera"* |
+| `TC-AICAM-13` | **Ngồi lệch trái / lệch phải** trong khung hình | Tịnh tiến toàn bộ cơ thể sang trái (`dx = -0.22`) hoặc phải (`dx = +0.22`) | Bất biến tịnh tiến nhờ gốc tọa độ trung điểm vai → cả 2 bên đều **`passed = True`** |
+| `TC-AICAM-14` | **Ngồi lệch bị cắt mất 1 bên vai** (chỉ còn 1 vai + mũi) | Xóa mốc vai trái (`frame[11] = [0,0,0]`), còn vai phải & mũi (`frame[0]`) | Kích hoạt nhánh fallback căn theo mốc mũi không sinh `NaN/Inf`, chấm điểm an toàn |
+| `TC-AICAM-15` | **Tay vung trượt ra khỏi mép khung hình** (`x > 1.25`, `y < -0.25`) | Tọa độ tay vượt ngoài biên `[0, 1]` và bị mất đoạn cuối | Phát hiện sai quỹ đạo/vị trí, trả **`passed = False`** |
+| `TC-AICAM-16` | **Khung xương thiếu đốt ngón tay (Che khuất một phần)** | Khớp đầu ngón trỏ và ngón cái bị mất về `[0,0,0]` (`get_finger_extension` bị hụt) | Không chia cho 0 hay ném ngoại lệ; đánh giá lại độ duỗi chính xác và phát hiện khớp lỗi trong `bad_joints` |
+| `TC-AICAM-17` | **Thiếu toàn bộ khung thân trên (Pose) kết hợp rớt `> 50%` frame tay** | Mất Pose hoàn toàn + tay chập chờn `> 50%` frame rỗng (tổ hợp ngược sáng + lệch khung) | Không sập server, trả **`passed = False`** kèm cảnh báo thiếu khung vai và rớt tín hiệu tay |
+| `TC-AICAM-18` | **Tọa độ hỏng `NaN` / `+Inf` / `-Inf` từ WebAssembly** | Tiêm trực tiếp `NaN`, `+Infinity`, `-Infinity` vào mảng landmarks (unit & API) | Làm sạch bằng `np.nan_to_num` → điểm trả về hoàn toàn hữu hạn (`0..100`), không lỗi JSON `ValueError` |
+| `TC-AICAM-19` | **Sai kích thước mảng `(15, 33, 3)` & mảng 2D `(T, 75, 2)`** | (1) Gửi thiếu số mốc `33` thay vì `75`; (2) Gửi mảng 2D thiếu trục Z | (1) Không crash `IndexError`, trả `0.0 / passed=False`; (2) Tự chèn `z=0` và chấm Đạt |
+| `TC-AICAM-20` | **Nhiễu nền ở bàn tay không thuận** | Tay thuận làm đúng ký hiệu trong khi tay phụ có nhiễu nền chuyển động nhỏ | Nhận diện chính xác tay thuận hoạt động chính, không bị nhiễu nền đánh lừa → **`passed = True`** |
+
+---
+
+### Phần D — Frontend: Stores, Services, Camera AI, Modals, Tương thích Android, Bảo mật RBAC & Giao diện React (57 Test Cases)
 
 #### D1. Dịch vụ Nền tảng Đa thiết bị (Web / Android APK) & Trích xuất Khung xương MediaPipe
 - **File kiểm thử:** `frontend/src/__tests__/platformAndSkeleton.test.js`
@@ -314,3 +355,36 @@ npm --prefix frontend test; npm --prefix backend-core test; npm --prefix backend
 | `TC-FE-FLOW-04` | **Nút Back Vật lý Android** trên `App.jsx` (`registerAndroidBackButton`) | Nhấn Back lần 1 tại màn hình gốc → Nhấn Back lần 2 trong vòng `< 2 giây` | Lần 1 hiển thị toast *"Bấm quay lại lần nữa để thoát Signlingo"*; lần 2 gọi `exitNativeApp()` thoát ứng dụng an toàn |
 | `TC-FE-FLOW-05` | Chấm điểm & Làm lại Trắc nghiệm Ngữ pháp (`GrammarView`) | Kiểm tra nút `"Chấm điểm bài làm"` bị khóa khi chưa chọn đáp án → Chọn đáp án → Chấm điểm → Bấm `"Làm lại trắc nghiệm"` | Tính điểm chính xác, hiển thị lời giải thích và đưa trạng thái về ban đầu sau khi bấm làm lại |
 | `TC-FE-FLOW-06` | Chế độ Thẻ lật Flashcard trong Ôn từ đã lưu (`PathActivityRunner`) | Mở học phần `saved_review` và chuyển sang chế độ xem thẻ video | Chuyển đổi chế độ ôn tập mượt mà ngay trong lộ trình học |
+
+---
+
+#### D6. Kiểm Thử Chuyên Sâu Luồng Thực Hành AI, Lỗi Phần Cứng Camera & Các Chế Độ Tương Tác Biên (13 Test Cases)
+- **File kiểm thử:** `frontend/src/__tests__/aiPracticeEdgeCases.test.jsx`
+
+| Mã TC | Chức năng / Kịch bản biên Frontend AI | Điều kiện mô phỏng | Kết quả mong đợi |
+| :--- | :--- | :--- | :--- |
+| `TC-FE-AI-01` | **Cơ chế Fallback Camera 3 cấp độ & Chuyển đổi đa Camera** (`AIStudioView`) | `getUserMedia` lỗi HD 720p → lỗi VGA → thành công ở `{ video: true }`; hệ thống có `2` webcam (`Laptop` & `USB`) | Tự động hạ cấp 3 lần thành công, hiển thị dropdown chọn camera và mở luồng camera thứ 2 khi người học đổi thiết bị |
+| `TC-FE-AI-02` | **Từ chối quyền Camera (`NotAllowedError`) trên Web vs Android Native** | `getUserMedia` ném `NotAllowedError` khi `isNativePlatform() = false` vs `true` | Hiển thị đúng hướng dẫn cấp quyền riêng biệt: thanh URL trình duyệt (Web) vs Cài đặt ứng dụng Signlingo (Android) |
+| `TC-FE-AI-03` | **Đủ 3 lỗi phần cứng Camera** | (1) `NotFoundError` không có webcam; (2) `NotReadableError` đang bị Zoom/Meet chiếm; (3) Thiếu `navigator.mediaDevices` | Hiển thị thông báo lỗi tiếng Việt chính xác tương ứng từng loại sự cố, không bị treo trắng trang |
+| `TC-FE-AI-04` | **Giải phóng phần cứng Camera khi Tắt Cam / Unmount** | Đang chạy webcam rồi bấm `"Tắt Cam"` và unmount component | Gọi `.stop()` trên mọi `MediaStreamTrack` để tắt đèn webcam, chuyển lại nút `"Bật Camera"` |
+| `TC-FE-AI-05` | **Chặn chấm đậu oan trên `AIStudioView` khi camera tối / không có tay** | Đếm ngược `3s` → ghi hình `3s` chỉ nhận 8 frame bóng người không có tay (`handFramesCount = 0 < 5`) | Chấm ngay **`0% — Cử chỉ chưa đạt chuẩn`** kèm cảnh báo *"Không phát hiện đủ khung xương bàn tay"*, **không** rơi vào fallback đậu oan `89–96%` |
+| `TC-FE-AI-06` | **Chu trình thực hành AI đầy đủ Đạt chuẩn (`>= 80%`)** | Ghi `10` frame đủ `75` mốc (Pose + Tay phải) → FastAPI trả `94.0% / passed: true` | Gửi đúng `POST /evaluate/cam_on` và hiển thị *"Đã hoàn tất chấm điểm! Bạn đã ĐẠT yêu cầu"* |
+| `TC-FE-AI-07` | **Phiên thực hành AI Chưa đạt (`< 80%`) kèm chẩn đoán khung hình lệch** | Ghi `8` frame đủ tay → FastAPI trả `52.0% / passed: false`, `bad_joints: [5..8]` và phản hồi lệch vai | Hiển thị *"Cử chỉ chưa đạt chuẩn"* cùng đầy đủ lời khuyên sửa lỗi khung hình, không tự đánh dấu hoàn thành |
+| `TC-FE-AI-08` | **Biên lỗi hàm `extract75Landmarks`** | Mảng Pose chỉ có 3 phần tử kèm phần tử `null`, tay trái thiếu đốt, tay phải `undefined` | Luôn trả về đúng mảng `75` mốc `[x, y, z]`, tự lấp `[0, 0, 0]` an toàn cho mọi khớp thiếu hoặc `null` |
+| `TC-FE-AI-09` | **Xử lý lỗi Camera & điều khiển góc quay/tốc độ trên `SentencePracticeView`** | Camera bị từ chối quyền `NotAllowedError`; người học đổi tốc độ `0.5x` và góc `"Nghiêng trái"` | Các điều khiển video mẫu vẫn hoạt động trơn tru không bị đóng băng dù webcam lỗi |
+| `TC-FE-AI-10` | **Trọn vòng Trắc nghiệm Video & Chế độ Phản xạ 5s (`GamesView`)** | Trả lời liên tiếp 5 câu hỏi đoán ký hiệu video rồi chuyển sang chế độ `reflex` | Chạy trọn chu trình câu hỏi và chuyển chế độ Thử thách 5s không lỗi trạng thái |
+| `TC-FE-AI-11` | **Hoàn tất trọn học phần Trắc nghiệm Lý thuyết (`PathActivityRunner`)** | Chọn đáp án và đi qua đủ các câu hỏi trong chế độ `quiz_theory` | Chuyển câu mượt mà và hoàn tất luồng bài tập lý thuyết |
+| `TC-FE-AI-12` | **Tự động chuyển từ Watchdog & chặn chấm đậu oan trên `SentencePracticeView`** | Chạy trọn câu 2 từ (`"Em"` → `"Cảm ơn"`) bằng Watchdog timer trong điều kiện camera tối / không thấy tay | Tự chuyển từ tuần tự, không gọi `/evaluate/`, chấm **`0/100`** cho cả câu kèm cảnh báo thiếu khung xương tay ở từng từ và ghi log thành công (không lỗi `ReferenceError`) |
+| `TC-FE-AI-13` | **Chịu lỗi mạng / FastAPI gián đoạn khi người học CÓ thực hiện cử chỉ tay hợp lệ** | Ghi `8` frame đủ 75 mốc hợp lệ trong khi `fetch` tới server AI bị lỗi mạng (`Network offline`) | Không bị kẹt vĩnh viễn ở màn hình *"AI đang chấm điểm..."*, kết thúc an toàn với phản hồi dự phòng |
+
+---
+
+## 4. Các Lỗi Thực Tế Đã Được Phát Hiện & Khắc Phục Nhờ Bộ Kiểm Thử
+
+Trong quá trình xây dựng và chạy bộ 160 test cases trên, hệ thống kiểm thử tự động đã phát hiện và giúp khắc phục **5 lỗi thực tế nghiêm trọng**:
+
+1. **Lỗi chấm đậu oan `89–96%` khi camera tối đen / bị che / không đưa tay (`AIStudioView.jsx` & `SentencePracticeView.jsx`):** Trước khi sửa, nếu không phát hiện tay, ứng dụng có thể rơi vào nhánh fallback offline và tự tặng điểm `89–96% ĐẠT` kèm pháo hoa. Đã bổ sung bộ đếm `handFramesCount < 5` để chấm ngay `0% Chưa đạt` kèm cảnh báo tiếng Việt rõ ràng.
+2. **Lỗi `ReferenceError: wordsToPractice is not defined` khi tổng kết điểm luyện câu (`SentencePracticeView.jsx` dòng 490):** Biến không tồn tại khiến mọi phiên luyện câu đều nhảy vào `catch`, làm mất việc gửi `progressApi.logPractice`, mất thông báo kết quả câu và mất hiệu ứng pháo hoa. Đã sửa chuẩn thành `words.length * 3`.
+3. **Lỗi sập HTTP 500 trên Backend AI khi dữ liệu mốc hỏng (`backend-ai/main.py`):** Mảng landmarks chứa `NaN`/`Inf` hoặc sai chiều kích thước `(T, 33, 3)` trước đây gây `IndexError` / `ValueError`, và chuỗi toàn `0` (camera tối đen) không bị chặn ở đầu vào. Đã bổ sung làm sạch `np.nan_to_num`, kiểm tra kích thước shape, chặn ngưỡng tối thiểu `>= 3` frame có tay và thêm phản hồi chẩn đoán ngồi quá gần / quá xa / mờ rớt khung hình.
+4. **Lỗi vòng lặp `requestAnimationFrame` crash khi không cấp phát được 2D Context (`CanvasSkeleton.jsx`):** Thiếu kiểm tra `if (!ctx) return;` sau `canvas.getContext('2d')` gây lỗi `TypeError` lặp vô hạn trên môi trường hạn chế canvas. Đã thêm guard an toàn.
+5. **Cảnh báo thuộc tính React DOM không hợp lệ (`PostCommunityWordModal.jsx`):** Thuộc tính `flexShrink={0}` truyền trực tiếp lên icon `<AlertCircle>` thay vì `style={{ flexShrink: 0 }}`. Đã chuẩn hóa sạch cảnh báo.

@@ -428,7 +428,31 @@ export default function AIStudioView({ initialWord = 'Cảm ơn', targetWord, on
 
         let data = null;
 
-        if (framesToSend.length >= 5) {
+        // Kiểm tra số khung hình có phát hiện bàn tay thực sự (chống chấm đậu oan khi camera tối, mờ, bị che hoặc tay ngoài khung)
+        let handFramesCount = 0;
+        for (const f of framesToSend) {
+          if (Array.isArray(f) && f.slice(33, 75).some((pt) => pt && (pt[0] !== 0 || pt[1] !== 0))) {
+            handFramesCount += 1;
+          }
+        }
+
+        if (framesToSend.length < 5 || handFramesCount < 5) {
+          data = {
+            overall_score: 0,
+            passed: false,
+            dtw_score: 0,
+            angle_score: 0,
+            position_score: 0,
+            user_action_start_sec: 0,
+            ref_action_start_sec: 0,
+            time_offset_sec: 0,
+            finger_details: {},
+            bad_joints: Array.from({ length: 21 }, (_, i) => i),
+            feedbacks: [
+              'Không phát hiện đủ khung xương bàn tay trong khung hình (camera có thể quá tối, mờ, bị che hoặc tay nằm ngoài khung). Hãy bật đủ sáng và đưa tay vào giữa camera!'
+            ]
+          };
+        } else {
           try {
             let res = await fetch(endpoint, {
               method: 'POST',
@@ -443,7 +467,7 @@ export default function AIStudioView({ initialWord = 'Cảm ơn', targetWord, on
           }
         }
 
-        // Nếu backend chưa kết nối hoặc chưa nhận đủ frame thực tế, sử dụng fallback thông minh
+        // Nếu người học đã có cử chỉ tay hợp lệ nhưng máy chủ AI offline -> dùng chế độ dự phòng
         if (!data) {
           const score = Math.floor(Math.random() * 8 + 89);
           data = {

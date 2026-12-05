@@ -124,6 +124,7 @@ export default function CanvasSkeleton({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
     let animationId;
     let frame = 0;
     let lastTimestamp = performance.now();

@@ -100,10 +100,11 @@ class EvaluateRequest(BaseModel):
     landmarks: List[List[List[float]]]  # Shape: (M_frames, 75, 3)
 
 def normalize_spatial(sequence: np.ndarray) -> np.ndarray:
-    """Chuẩn hóa tọa độ theo vai hoặc trọng tâm thân trên"""
-    norm_seq = np.zeros_like(sequence)
-    for t in range(sequence.shape[0]):
-        frame = sequence[t]
+    """Chuẩn hóa tọa độ theo vai hoặc trọng tâm thân trên (kháng NaN/Inf và fallback khi khuất vai)"""
+    clean_seq = np.nan_to_num(np.asarray(sequence, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    norm_seq = np.zeros_like(clean_seq)
+    for t in range(clean_seq.shape[0]):
+        frame = clean_seq[t]
         left_shoulder, right_shoulder = frame[11], frame[12]
         
         # Nếu phát hiện được 2 vai rõ ràng
@@ -137,9 +138,13 @@ def get_finger_extension(hand: np.ndarray, chain: list) -> float:
     - < 0.85: Ngón tay bị co gập hoặc quắp
     """
     p_mcp, p_tip = chain[1], chain[-1]
+    if not np.any(hand[p_mcp] != 0) or not np.any(hand[p_tip] != 0):
+        return 0.0
     direct = np.linalg.norm(hand[p_tip] - hand[p_mcp])
     total = sum(np.linalg.norm(hand[chain[i+1]] - hand[chain[i]]) for i in range(1, len(chain)-1))
-    return float(direct / max(1e-4, total))
+    if total < 1e-4:
+        return 0.0
+    return float(min(1.0, max(0.0, direct / total)))
 
 def count_macro_oscillations(signal: np.ndarray, min_amplitude: float = 0.08) -> int:
     """Đếm số lần đổi hướng chuyển động biên độ lớn để phát hiện hiện tượng vẫy tay lắc qua lắc lại"""
@@ -232,7 +237,32 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
             "feedbacks": ["Chưa tìm thấy dữ liệu mẫu benchmark cho từ vựng này. Vui lòng chọn từ có sẵn trong từ điển!"],
         }
 
-    usr_raw = np.array(landmarks, dtype=np.float32)
+    try:
+        usr_raw = np.array(landmarks, dtype=np.float32)
+    except (ValueError, TypeError):
+        usr_raw = np.zeros((0,), dtype=np.float32)
+
+    if usr_raw.ndim != 3 or usr_raw.shape[1] != 75 or usr_raw.shape[2] < 2:
+        return {
+            "word": word_display,
+            "word_slug": clean_slug,
+            "overall_score": 0.0,
+            "passed": False,
+            "dtw_score": 0.0,
+            "angle_score": 0.0,
+            "position_score": 0.0,
+            "user_action_start_sec": 0.0,
+            "ref_action_start_sec": 0.0,
+            "time_offset_sec": 0.0,
+            "bad_joints": list(range(21)),
+            "feedbacks": ["Dữ liệu khung xương không hợp lệ hoặc không đủ 75 điểm mốc chuẩn. Hãy thử lại!"],
+        }
+
+    if usr_raw.shape[2] == 2:
+        usr_raw = np.concatenate([usr_raw, np.zeros((usr_raw.shape[0], 75, 1), dtype=np.float32)], axis=2)
+
+    usr_raw = np.nan_to_num(usr_raw, nan=0.0, posinf=0.0, neginf=0.0)
+
     if usr_raw.shape[0] < 5:
         return {
             "word": word_display,
@@ -249,6 +279,17 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
             "feedbacks": ["Chưa nhận diện đủ chuyển động tay. Hãy đưa bàn tay vào khung hình!"],
         }
 
+    # Đánh giá sơ bộ chất lượng khung hình (ánh sáng, khoảng cách ngồi, độ đầy đủ vai/tay)
+    raw_shoulder_dists = []
+    shoulders_visible_count = 0
+    for t in range(usr_raw.shape[0]):
+        ls, rs = usr_raw[t, 11], usr_raw[t, 12]
+        if np.any(ls != 0) and np.any(rs != 0):
+            shoulders_visible_count += 1
+            raw_shoulder_dists.append(float(np.linalg.norm(ls - rs)))
+    shoulders_visible_ratio = shoulders_visible_count / max(1, usr_raw.shape[0])
+    avg_shoulder_dist = float(np.mean(raw_shoulder_dists)) if raw_shoulder_dists else 0.0
+
     usr_seq = normalize_spatial(usr_raw)
     usr_pose = usr_seq[:, :33, :]
     T_u = len(usr_seq)
@@ -256,6 +297,24 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
     # 1. Nhận diện tay hoạt động chính & cử động 2 tay của người học
     u_lh_valid = [t for t in range(T_u) if np.any(usr_seq[t, 33:54] != 0)]
     u_rh_valid = [t for t in range(T_u) if np.any(usr_seq[t, 54:75] != 0)]
+
+    if len(u_lh_valid) < 3 and len(u_rh_valid) < 3:
+        return {
+            "word": word_display,
+            "word_slug": clean_slug,
+            "overall_score": 0.0,
+            "passed": False,
+            "dtw_score": 0.0,
+            "angle_score": 0.0,
+            "position_score": 0.0,
+            "user_action_start_sec": 0.0,
+            "ref_action_start_sec": 0.0,
+            "time_offset_sec": 0.0,
+            "bad_joints": list(range(21)),
+            "feedbacks": [
+                "Không phát hiện bàn tay trong khung hình (camera có thể bị tối, mờ hoặc tay nằm ngoài vùng quan sát). Hãy điều chỉnh ánh sáng và đưa tay vào giữa camera!"
+            ],
+        }
 
     u_lh_disp = float(np.max([np.linalg.norm(usr_seq[t, 33, :2] - usr_seq[u_lh_valid[0], 33, :2]) for t in u_lh_valid])) if len(u_lh_valid) > 1 else 0.0
     u_rh_disp = float(np.max([np.linalg.norm(usr_seq[t, 54, :2] - usr_seq[u_rh_valid[0], 54, :2]) for t in u_rh_valid])) if len(u_rh_valid) > 1 else 0.0
@@ -393,6 +452,16 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
     overall_score = min(100.0, round(0.40 * angle_score + 0.60 * position_score, 1))
 
     passed = overall_score >= 80.0
+    if not passed:
+        dominant_valid_count = len(u_rh_valid) if u_side == "right" else len(u_lh_valid)
+        hand_drop_ratio = 1.0 - (dominant_valid_count / max(1, T_u))
+        if shoulders_visible_ratio < 0.3:
+            feedbacks.append("Khung hình chưa thấy rõ hai vai (bạn có thể đang ngồi quá gần hoặc lệch camera). Hãy ngồi chính giữa và lùi nhẹ ra sau.")
+        elif avg_shoulder_dist > 0 and avg_shoulder_dist < 0.10:
+            feedbacks.append("Bạn đang ngồi khá xa camera khiến khung xương bàn tay bị nhỏ. Hãy tiến lại gần hơn để AI nhận diện rõ ngón tay.")
+        if hand_drop_ratio > 0.45:
+            feedbacks.append("Tín hiệu khung xương tay bị ngắt quãng (camera có thể bị mờ, thiếu sáng hoặc rung giật). Hãy đảm bảo đủ ánh sáng và giữ máy ổn định.")
+
     if not feedbacks and passed:
         feedbacks.append(f"Tuyệt vời! Cử chỉ '{word_display}' của bạn rất chuẩn xác.")
 
