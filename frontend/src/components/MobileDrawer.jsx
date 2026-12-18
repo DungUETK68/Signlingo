@@ -15,7 +15,8 @@ import {
   LogOut,
   Hand,
   HeartHandshake,
-  Users
+  Users,
+  Layers
 } from 'lucide-react';
 
 const DRAWER_NAV_ITEMS = [
@@ -24,6 +25,7 @@ const DRAWER_NAV_ITEMS = [
   { id: 'grammar', label: 'Ngữ pháp VSL', icon: GraduationCap },
   { id: 'sentences', label: 'Câu thường gặp', icon: MessageSquareQuote },
   { id: 'dictionary', label: 'Từ điển 400 từ', icon: Search },
+  { id: 'dictionary-v2', label: 'Từ điển 3300+ (AI V2)', icon: Layers },
   { id: 'practice', label: 'Luyện tập Camera AI', icon: Camera },
   { id: 'games', label: 'Thử thách phản xạ 5s', icon: Zap },
   { id: 'review', label: 'Ôn tập ngắt quãng', icon: BookmarkCheck },

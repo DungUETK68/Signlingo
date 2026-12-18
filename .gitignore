@@ -96,7 +96,17 @@ frontend/public/uploads/*
 backend-ai/models/benchmarks/
 backend/models/benchmarks/
 *.npy
+*.npz
+*.pt
+*.pth
 *_meta.json
+
+# AI V2 Extracted Features & Cache (DanhMucNNKH - 4,364 videos)
+backend-ai/vsl_stgcn_v2/features/
+backend-ai/vsl_stgcn_v2/thumbs_cache/
+backend-ai/vsl_stgcn_v2/weights/
+backend-ai/vsl_stgcn_v2/catalog_v2.json
+docker-compose.override.yml
 
 # Thumbnails
 *_thumb.jpg
@@ -116,4 +126,14 @@ AGENTS.md
 coverage/
 backend-core/coverage/
 frontend/coverage/
+
+# Documents, Presentations, PDFs & LaTeX Thesis Template
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.pdf
+~$*
+Thesis___Template/
+DANHMUC_NNKH_VOCABULARY.md
 

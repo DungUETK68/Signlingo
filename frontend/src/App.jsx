@@ -8,6 +8,8 @@ import PersonalizedPathView from './components/LearningPath/PersonalizedPathView
 import LearningPathView from './components/LearningPath/LearningPathView';
 import GrammarView from './components/Grammar/GrammarView';
 import DictionaryView from './components/Dictionary/DictionaryView';
+import DictionaryV2View from './components/DictionaryV2/DictionaryV2View';
+import AIStudioV2View from './components/DictionaryV2/AIStudioV2View';
 import SentencesView from './components/Sentences/SentencesView';
 import AIStudioView from './components/AIStudio/AIStudioView';
 import GamesView from './components/Games/GamesView';
@@ -28,6 +30,7 @@ export default function App() {
   const [previousTab, setPreviousTab] = useState('personalized');
   const [gamesMode, setGamesMode] = useState('quiz');
   const [practiceTargetWord, setPracticeTargetWord] = useState('Cảm ơn');
+  const [practiceV2Target, setPracticeV2Target] = useState(null);
   const [selectedLearningLesson, setSelectedLearningLesson] = useState(null);
   const [selectedLearningTopic, setSelectedLearningTopic] = useState(null);
   const [selectedSentenceId, setSelectedSentenceId] = useState(null);
@@ -60,6 +63,11 @@ export default function App() {
       }
 
       if (isAuthenticated) {
+        if (activeTab === 'practice-v2') {
+          setActiveTab('dictionary-v2');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
         if (activeTab === 'practice') {
           setActiveTab(previousTab || 'personalized');
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -167,6 +175,13 @@ export default function App() {
     setPreviousTab(activeTab === 'practice' ? 'personalized' : activeTab);
     setPracticeTargetWord(wordName);
     setActiveTab('practice');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartPracticeV2 = (concept, variant = null) => {
+    setPreviousTab('dictionary-v2');
+    setPracticeV2Target({ concept, variant });
+    setActiveTab('practice-v2');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -404,6 +419,25 @@ export default function App() {
           <DictionaryView 
             onStartPracticeWord={handleStartPracticeWord} 
             onOpenLesson={handleOpenLesson}
+          />
+        )}
+
+        {/* TAB 3.2: TỪ ĐIỂN MỞ RỘNG DANHMUCNNKH (3.324 TỪ / 4.364 VIDEO - THUẬT TOÁN V2) */}
+        {activeTab === 'dictionary-v2' && (
+          <DictionaryV2View
+            onStartPracticeV2={handleStartPracticeV2}
+          />
+        )}
+
+        {/* TAB 3.3: PHÒNG THỰC HÀNH AI V2 (ST-GCN + TRANSFORMER + FACEMESH NMM) */}
+        {activeTab === 'practice-v2' && (
+          <AIStudioV2View
+            concept={practiceV2Target?.concept}
+            initialVariant={practiceV2Target?.variant}
+            onBack={() => {
+              setActiveTab('dictionary-v2');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 

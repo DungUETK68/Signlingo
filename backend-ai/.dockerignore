@@ -10,4 +10,11 @@ __pycache__/
 .gitignore
 .env
 .pytest_cache/
+models/benchmarks/
+holistic_landmarker.task
+vsl_stgcn_v2/features/
+vsl_stgcn_v2/thumbs_cache/
+vsl_stgcn_v2/weights/
+vsl_stgcn_v2/catalog_v2.json
+
 

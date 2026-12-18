@@ -603,5 +603,13 @@ def delete_word(word_id: str):
     return {"success": True, "deleted_id": word_id}
 
 
+# Gắn router thuật toán V2 (ST-GCN + Transformer + FaceMesh) tách biệt hoàn toàn với VSL400 V1
+try:
+    from vsl_stgcn_v2.router import router as vsl_v2_router
+    app.include_router(vsl_v2_router)
+except Exception as _v2_err:
+    print(f"[Signlingo V2] Warning: Could not mount /api/v2 router: {_v2_err}")
+
+
 if __name__ == "__main__":
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

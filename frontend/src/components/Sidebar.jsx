@@ -12,7 +12,8 @@ import {
   MessageSquareQuote,
   GraduationCap,
   HeartHandshake,
-  Users
+  Users,
+  Layers
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { id: 'grammar', label: 'Ngữ pháp', icon: GraduationCap },
   { id: 'sentences', label: 'Câu thường gặp', icon: MessageSquareQuote },
   { id: 'dictionary', label: 'Từ điển', icon: Search },
+  { id: 'dictionary-v2', label: 'Từ điển 3300+ (V2)', icon: Layers },
   { id: 'practice', label: 'Luyện tập AI', icon: Camera },
   { id: 'games', label: 'Thử thách', icon: Zap },
   { id: 'review', label: 'Ôn tập', icon: BookmarkCheck },
