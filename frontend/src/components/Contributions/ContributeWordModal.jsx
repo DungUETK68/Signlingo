@@ -148,14 +148,19 @@ export default function ContributeWordModal({ isOpen, onClose, onSuccess, initia
     }
 
     let finalVideoUrl = videoUrl.trim();
+    let uploadedThumbUrl = '';
     setIsSubmitting(true);
 
     try {
       if (videoFile) {
         const uploadRes = await uploadVideoFile(videoFile);
-        finalVideoUrl = typeof uploadRes === 'string' 
-          ? uploadRes 
-          : (uploadRes?.videoUrl || uploadRes?.previewUrl || '');
+        finalVideoUrl = typeof uploadRes === 'string'
+          ? uploadRes
+          : (uploadRes?.videoUrl || '');
+        uploadedThumbUrl = uploadRes?.thumbnailUrl || '';
+        if (!finalVideoUrl || finalVideoUrl.startsWith('blob:')) {
+          throw new Error('Không thể tải video lên máy chủ. Vui lòng thử lại!');
+        }
       }
 
       if (!finalVideoUrl) {
@@ -178,7 +183,7 @@ export default function ContributeWordModal({ isOpen, onClose, onSuccess, initia
         movement: movement.trim() || 'Thực hiện động tác dứt khoát theo video mẫu',
         videoFront: finalVideoUrl,
         videoSide: finalVideoUrl,
-        thumbnail: finalVideoUrl.replace(/\.(mp4|webm)$/i, '_thumb.jpg'),
+        thumbnail: uploadedThumbUrl || (finalVideoUrl.includes('/vsl400_videos/') ? finalVideoUrl.replace(/_front\.(mp4|webm)$/i, '_thumb.jpg') : ''),
       };
 
       let result;

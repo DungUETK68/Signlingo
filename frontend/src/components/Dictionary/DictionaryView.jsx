@@ -14,11 +14,13 @@ export default function DictionaryView({ onStartPracticeWord, onOpenLesson }) {
   const [activeWordData, setActiveWordData] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Lấy đường dẫn thumbnail (frame đầu tiên của video)
+  // Lấy đường dẫn thumbnail (trả về '' nếu là từ upload chưa có ảnh đại diện để fallback sang <video>)
   const getThumbnailSrc = (word) => {
     if (word.thumbnail) return resolveMediaUrl(word.thumbnail);
+    const vUrl = word.videoFront || word.videoUrl || '';
+    if (vUrl.includes('/uploads/')) return '';
     if (word.slug) return resolveMediaUrl(`/vsl400_videos/${word.slug}_thumb.jpg`);
-    return resolveMediaUrl(word.videoFront || word.videoUrl || '/vsl400_videos/cam_on_thumb.jpg');
+    return resolveMediaUrl('/vsl400_videos/cam_on_thumb.jpg');
   };
 
   // Điều hướng sang màn hình Bước 1: Học & Quan sát cử chỉ
@@ -209,12 +211,22 @@ export default function DictionaryView({ onStartPracticeWord, onOpenLesson }) {
                 }}
                 onClick={() => setActiveWordData(word)}
               >
-                <img
-                  src={getThumbnailSrc(word)}
-                  alt={word.word}
-                  loading="lazy"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                />
+                {getThumbnailSrc(word) ? (
+                  <img
+                    src={getThumbnailSrc(word)}
+                    alt={word.word}
+                    loading="lazy"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <video
+                    src={resolveMediaUrl(word.videoFront || word.videoUrl)}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                )}
                 <span style={{
                   position: 'absolute',
                   top: '0.4rem',

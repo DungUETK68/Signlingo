@@ -30,4 +30,6 @@ dist-ssr
 *.avi
 public/uploads/*
 !public/uploads/.gitkeep
+!public/uploads/community_chao.mp4
+!public/uploads/community_chao_thumb.jpg
 

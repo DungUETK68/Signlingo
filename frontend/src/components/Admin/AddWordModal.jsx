@@ -152,10 +152,15 @@ export default function AddWordModal({ isOpen, onClose, onSuccess, initialWord =
     setIsUploading(true);
 
     try {
+      let uploadedThumbUrl = '';
       if (videoFile) {
-        // Tải video lên server hoặc lấy Blob URL
+        // Tải video lên máy chủ Python AI
         const uploadRes = await uploadVideoFile(videoFile);
-        finalVideoUrl = uploadRes.videoUrl || uploadRes.previewUrl;
+        finalVideoUrl = uploadRes.videoUrl || '';
+        uploadedThumbUrl = uploadRes.thumbnailUrl || '';
+        if (!finalVideoUrl || finalVideoUrl.startsWith('blob:')) {
+          throw new Error('Không thể tải video lên máy chủ. Vui lòng thử lại!');
+        }
       }
 
       if (!finalVideoUrl) {
@@ -181,6 +186,7 @@ export default function AddWordModal({ isOpen, onClose, onSuccess, initialWord =
         movement: movement.trim() || 'Thực hiện động tác dứt khoát theo video mẫu',
         videoFront: finalVideoUrl,
         videoSide: finalVideoUrl,
+        thumbnail: uploadedThumbUrl || initialWord?.thumbnail || '',
         isCustom: initialWord ? initialWord.isCustom : true,
       };
 
@@ -191,7 +197,7 @@ export default function AddWordModal({ isOpen, onClose, onSuccess, initialWord =
     } catch (err) {
       console.error('Lỗi khi lưu từ:', err);
       setIsUploading(false);
-      setErrorMsg('Đã có lỗi xảy ra khi lưu từ. Vui lòng thử lại!');
+      setErrorMsg(err.message || 'Đã có lỗi xảy ra khi lưu từ. Vui lòng thử lại!');
     }
   };
 

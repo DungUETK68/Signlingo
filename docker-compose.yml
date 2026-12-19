@@ -33,9 +33,14 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    environment:
+      UPLOADS_DIR: /app/frontend_uploads
+      VSL400_VIDEOS_DIR: /app/vsl400_videos
+      CORE_API_URL: http://backend-core:3000/api
     volumes:
       - ./frontend/public/uploads:/app/frontend_uploads
-      - ./backend-ai/models/benchmarks:/app/models/benchmarks:ro
+      - ./frontend/public/vsl400_videos:/app/vsl400_videos:ro
+      - ./backend-ai/models/benchmarks:/app/models/benchmarks
     networks:
       - signlingo-net
 
@@ -85,6 +90,7 @@ services:
       - "5173:80"
     volumes:
       - ./frontend/public/vsl400_videos:/usr/share/nginx/html/vsl400_videos:ro
+      - ./frontend/public/uploads:/usr/share/nginx/html/uploads:ro
     depends_on:
       - backend-core
       - backend-ai

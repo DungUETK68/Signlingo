@@ -104,6 +104,10 @@ frontend/public/vsl400_videos/*.jpg
 frontend/public/vsl400_videos/*.jpeg
 frontend/public/vsl400_videos/*.png
 
+# Seeded Community Demo Video ("Chào")
+!frontend/public/uploads/community_chao.mp4
+!frontend/public/uploads/community_chao_thumb.jpg
+
 # Temporary Scratch
 scratch/
 scratch_*

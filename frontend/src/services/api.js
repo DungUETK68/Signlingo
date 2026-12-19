@@ -360,7 +360,13 @@ export const aiApi = {
       method: 'POST',
       body: formData,
     });
-    if (!res.ok) throw new Error('Upload video lên AI Service thất bại');
+    if (!res.ok) {
+      if (res.status === 413) {
+        throw new Error('Dung lượng video quá lớn (vượt quá giới hạn máy chủ 100MB). Vui lòng nén nhỏ hơn!');
+      }
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || errData.message || `Tải video lên máy chủ thất bại (HTTP ${res.status})`);
+    }
     return res.json();
   },
 
@@ -401,11 +407,57 @@ export const aiApi = {
   async getBenchmarks() {
     try {
       const res = await fetch(`${AI_API_URL}/benchmarks`);
-      if (!res.ok) return [];
+      if (!res.ok) return { total: 0, benchmarks: [] };
       return await res.json();
     } catch (e) {
-      return [];
+      return { total: 0, benchmarks: [] };
     }
+  },
+
+  async getBenchmarkStatus(words = []) {
+    const payload = Array.isArray(words) && words.length > 0
+      ? {
+          words: words.map(w => ({
+            slug: w.slug || '',
+            word: w.word || w.name || '',
+            videoUrl: w.videoUrl || w.videoFront || '',
+          })),
+        }
+      : {};
+    const res = await fetch(`${AI_API_URL}/benchmarks/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Không thể quét trạng thái Landmarks AI');
+    }
+    return res.json();
+  },
+
+  async preprocessBenchmarks(words = [], options = {}) {
+    const payload = {
+      words: Array.isArray(words) && words.length > 0
+        ? words.map(w => ({
+            slug: w.slug || '',
+            word: w.word || w.name || '',
+            videoUrl: w.videoUrl || w.videoFront || '',
+          }))
+        : undefined,
+      slugs: options.slugs || undefined,
+      force: Boolean(options.force),
+    };
+    const res = await fetch(`${AI_API_URL}/benchmarks/preprocess`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Trích xuất Landmarks AI thất bại');
+    }
+    return res.json();
   },
 };
 

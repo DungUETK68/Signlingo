@@ -8,6 +8,9 @@ import { Word } from '../dictionary/entities/word.entity';
 import { Lesson } from '../dictionary/entities/lesson.entity';
 import { Topic } from '../dictionary/entities/topic.entity';
 
+export const MIN_COMMUNITY_VOTES = 10;
+export const MIN_SUPPORT_RATE = 80;
+
 @Injectable()
 export class CommunityService {
   constructor(
@@ -222,13 +225,13 @@ export class CommunityService {
 
   /**
    * DÀNH CHO QUẢN TRỊ VIÊN:
-   * Lấy danh sách các từ có tỉ lệ ủng hộ > 80% trên tổng đánh giá (điều kiện hiển thị ở phần Duyệt từ)
+   * Lấy danh sách các từ đạt đủ tối thiểu 10 người bỏ phiếu và tỉ lệ ủng hộ từ 80% trở lên
    */
   async getEligibleForAdmin(search?: string): Promise<CommunityWord[]> {
     const query = this.communityWordRepository.createQueryBuilder('cw')
       .where('cw.status = :status', { status: CommunityWordStatus.VOTING })
-      .andWhere('cw.supportRate >= 80')
-      .andWhere('cw.totalVotes >= 1') // Cần ít nhất 1 lượt đánh giá
+      .andWhere('cw.supportRate >= :minSupportRate', { minSupportRate: MIN_SUPPORT_RATE })
+      .andWhere('cw.totalVotes >= :minVotes', { minVotes: MIN_COMMUNITY_VOTES })
       .orderBy('cw.supportRate', 'DESC')
       .addOrderBy('cw.totalVotes', 'DESC')
       .addOrderBy('cw.createdAt', 'DESC');
@@ -246,6 +249,7 @@ export class CommunityService {
 
   /**
    * Quản trị viên duyệt từ cộng đồng:
+   * - Yêu cầu đạt tối thiểu 10 người bỏ phiếu và tỉ lệ ủng hộ >= 80%
    * - Cập nhật trạng thái thành APPROVED
    * - Tự động đưa từ vào Từ điển chính thức (bảng Word) và Bài học (bảng Lesson)
    */
@@ -255,13 +259,21 @@ export class CommunityService {
       throw new NotFoundException('Không tìm thấy từ cộng đồng');
     }
 
+    if ((item.totalVotes || 0) < MIN_COMMUNITY_VOTES || (item.supportRate || 0) < MIN_SUPPORT_RATE) {
+      throw new BadRequestException(
+        `Từ "${item.word}" chưa đạt điều kiện duyệt (cần ít nhất ${MIN_COMMUNITY_VOTES} người bỏ phiếu và tỉ lệ ủng hộ từ ${MIN_SUPPORT_RATE}% trở lên; hiện có ${item.totalVotes || 0} phiếu, ${item.supportRate || 0}% ủng hộ).`,
+      );
+    }
+
     item.status = CommunityWordStatus.APPROVED;
-    item.adminFeedback = reviewDto?.feedback || 'Cộng đồng ủng hộ trên 80% và đã được Quản trị viên phê duyệt chính thức.';
+    item.adminFeedback =
+      reviewDto?.feedback ||
+      'Cộng đồng đạt tối thiểu 10 lượt bình chọn với tỉ lệ ủng hộ từ 80% trở lên và đã được Quản trị viên phê duyệt chính thức.';
     const savedWord = await this.communityWordRepository.save(item);
 
     let createdWord = null;
     try {
-      const cleanSlug = item.slug || this.slugify(item.word);
+      const cleanSlug = (item.slug || this.slugify(item.word)).replace(/-/g, '_');
       const existingWord = await this.wordRepository.findOne({ where: { slug: cleanSlug } });
 
       if (!existingWord) {
@@ -269,11 +281,11 @@ export class CommunityService {
           name: item.word,
           slug: cleanSlug,
           category: item.topicLabel || 'Cộng đồng đóng góp',
-          meaning: item.description || `Ký hiệu "${item.word}" do cộng đồng sáng tạo và đạt hơn 80% ủng hộ.`,
+          meaning: item.description || `Ký hiệu "${item.word}" do cộng đồng sáng tạo và đạt từ 80% ủng hộ.`,
           difficulty: item.difficulty || 'Dễ',
           videoUrl: item.videoFront || null,
-          videoLeft: item.videoSide || null,
-          videoRight: null,
+          videoLeft: item.videoSide || item.videoFront || null,
+          videoRight: item.videoFront || null,
           thumbnailUrl: item.thumbnail || null,
           usageTips: `Phương ngữ: ${item.dialect || 'Toàn quốc'}. ${item.handShape ? `Hình bàn tay: ${item.handShape}.` : ''}`,
           isCustom: true,
@@ -290,16 +302,21 @@ export class CommunityService {
             ],
           });
           if (topic) {
-            const lesson = this.lessonRepository.create({
-              topicId: topic.id,
-              title: item.word,
-              slug: cleanSlug,
-              description: item.description || `Bài học ký hiệu "${item.word}".`,
-              duration: item.duration || '3 phút',
-              level: item.difficulty || 'Dễ',
-              videoUrl: item.videoFront || null,
+            const existingLesson = await this.lessonRepository.findOne({
+              where: { topicId: topic.id, slug: cleanSlug },
             });
-            await this.lessonRepository.save(lesson);
+            if (!existingLesson) {
+              const lesson = this.lessonRepository.create({
+                topicId: topic.id,
+                title: item.word,
+                slug: cleanSlug,
+                description: item.description || `Bài học ký hiệu "${item.word}".`,
+                duration: item.duration || '3 phút',
+                level: item.difficulty || 'Dễ',
+                videoUrl: item.videoFront || null,
+              });
+              await this.lessonRepository.save(lesson);
+            }
           }
         } catch (topicErr) {
           // Bỏ qua nếu không match topic

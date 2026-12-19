@@ -1,10 +1,16 @@
 import json
 import os
+import re
 import shutil
+import tempfile
+import threading
 import time
+import unicodedata
+import urllib.request
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 import numpy as np
 from pydantic import BaseModel
 from scipy.spatial.distance import euclidean
@@ -25,22 +31,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Nạp khuôn mẫu chuẩn và metadata của từ "Chào" và thư viện VSL400 benchmarks
+# Nạp khuôn mẫu chuẩn và metadata của thư viện VSL400 & các từ đóng góp mới
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_DIR = os.path.join(CURRENT_DIR, "models")
 BENCHMARKS_DIR = os.path.join(MODELS_DIR, "benchmarks")
+os.makedirs(BENCHMARKS_DIR, exist_ok=True)
 
 BENCHMARK_CACHE = {}
 
 def get_word_benchmark(word_slug: str):
-    """Nạp benchmark động theo slug từ vựng VSL400 (hỗ trợ toàn bộ 400 từ vựng)"""
+    """Nạp benchmark động theo slug từ vựng (ưu tiên khớp chính xác, không cache nhầm fallback)"""
     clean_slug = (word_slug or "").lower().replace("-", "_").strip()
-    
+
     if clean_slug in BENCHMARK_CACHE:
         return BENCHMARK_CACHE[clean_slug]
-        
+
     if os.path.exists(BENCHMARKS_DIR):
-        # 1. Khớp chính xác slug
+        # 1. Khớp chính xác slug (chỉ cache khi khớp chính xác để từ mới trích xuất có hiệu lực ngay)
         if clean_slug:
             npy_path = os.path.join(BENCHMARKS_DIR, f"{clean_slug}_benchmark.npy")
             meta_path = os.path.join(BENCHMARKS_DIR, f"{clean_slug}_meta.json")
@@ -53,8 +60,8 @@ def get_word_benchmark(word_slug: str):
                     return seq, meta
                 except Exception as e:
                     print(f"Error loading {npy_path}: {e}")
-                
-        # 2. Thử tìm gần đúng
+
+        # 2. Thử tìm gần đúng (KHÔNG lưu vào cache để tránh đè lên benchmark thật sau khi trích xuất)
         all_npys = [f for f in os.listdir(BENCHMARKS_DIR) if f.endswith("_benchmark.npy")]
         for f in all_npys:
             base = f.replace("_benchmark.npy", "")
@@ -66,7 +73,6 @@ def get_word_benchmark(word_slug: str):
                     if os.path.exists(meta_p):
                         with open(meta_p, "r", encoding="utf-8") as jf:
                             meta = json.load(jf)
-                    BENCHMARK_CACHE[clean_slug] = (seq, meta)
                     return seq, meta
                 except Exception:
                     pass
@@ -457,8 +463,526 @@ DATA_DIR = os.path.join(CURRENT_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 CUSTOM_WORDS_FILE = os.path.join(DATA_DIR, "custom_words.json")
 
-FRONTEND_UPLOADS_DIR = os.path.abspath(os.path.join(CURRENT_DIR, "..", "frontend", "public", "uploads"))
-os.makedirs(FRONTEND_UPLOADS_DIR, exist_ok=True)
+
+def _resolve_uploads_dir() -> str:
+    env_dir = os.environ.get("UPLOADS_DIR")
+    if env_dir:
+        os.makedirs(env_dir, exist_ok=True)
+        return os.path.abspath(env_dir)
+    docker_dir = os.path.join(CURRENT_DIR, "frontend_uploads")
+    if os.path.isdir(docker_dir):
+        return os.path.abspath(docker_dir)
+    local_dir = os.path.abspath(os.path.join(CURRENT_DIR, "..", "frontend", "public", "uploads"))
+    os.makedirs(local_dir, exist_ok=True)
+    return local_dir
+
+
+def _resolve_vsl400_videos_dir() -> str:
+    env_dir = os.environ.get("VSL400_VIDEOS_DIR")
+    if env_dir and os.path.isdir(env_dir):
+        return os.path.abspath(env_dir)
+    docker_dir = os.path.join(CURRENT_DIR, "vsl400_videos")
+    if os.path.isdir(docker_dir):
+        return os.path.abspath(docker_dir)
+    return os.path.abspath(os.path.join(CURRENT_DIR, "..", "frontend", "public", "vsl400_videos"))
+
+
+FRONTEND_UPLOADS_DIR = _resolve_uploads_dir()
+VSL400_VIDEOS_DIR = _resolve_vsl400_videos_dir()
+CORE_API_URL = os.environ.get("CORE_API_URL", "http://backend-core:3000/api").rstrip("/")
+
+# Phục vụ trực tiếp thư mục uploads từ FastAPI như lớp dự phòng song song với Nginx
+app.mount("/uploads", StaticFiles(directory=FRONTEND_UPLOADS_DIR), name="uploads")
+app.mount("/api/uploads", StaticFiles(directory=FRONTEND_UPLOADS_DIR), name="api_uploads")
+
+HOLISTIC_MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/"
+    "holistic_landmarker/float16/latest/holistic_landmarker.task"
+)
+_EXTRACTOR_LOCK = threading.Lock()
+_HOLISTIC_DETECTOR = None
+
+
+def _normalize_slug(text: str) -> str:
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFD", str(text).strip().lower())
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.replace("đ", "d")
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    return s.strip("_")
+
+
+def _generate_video_thumbnail(video_path: str, thumb_path: str) -> bool:
+    """Sinh ảnh thumbnail (.jpg) từ khung hình giữa của video"""
+    try:
+        import cv2
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            return False
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 30
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total_frames // 2))
+        ok, frame = cap.read()
+        if not ok:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = cap.read()
+        cap.release()
+        if ok and frame is not None:
+            cv2.imwrite(thumb_path, frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            return True
+    except Exception as e:
+        print(f"[Thumbnail] Không thể tạo thumbnail cho {video_path}: {e}")
+    return False
+
+
+def _get_holistic_detector():
+    """Khởi tạo MediaPipe HolisticLandmarker theo mô hình singleton an toàn đa luồng"""
+    global _HOLISTIC_DETECTOR
+    if _HOLISTIC_DETECTOR is not None:
+        return _HOLISTIC_DETECTOR
+
+    import mediapipe as mp
+    from mediapipe.tasks import python as mp_python
+    from mediapipe.tasks.python import vision as mp_vision
+
+    candidate_paths = [
+        os.environ.get("HOLISTIC_TASK_PATH", ""),
+        os.path.join(MODELS_DIR, "mediapipe", "holistic_landmarker.task"),
+        os.path.join(MODELS_DIR, "holistic_landmarker.task"),
+    ]
+    model_path = next((p for p in candidate_paths if p and os.path.exists(p)), None)
+
+    if not model_path:
+        target_dir = os.path.join(MODELS_DIR, "mediapipe")
+        os.makedirs(target_dir, exist_ok=True)
+        model_path = os.path.join(target_dir, "holistic_landmarker.task")
+        urllib.request.urlretrieve(HOLISTIC_MODEL_URL, model_path)
+
+    with open(model_path, "rb") as mf:
+        model_buffer = mf.read()
+
+    _HOLISTIC_DETECTOR = mp_vision.HolisticLandmarker.create_from_options(
+        mp_vision.HolisticLandmarkerOptions(
+            base_options=mp_python.BaseOptions(model_asset_buffer=model_buffer),
+            output_face_blendshapes=False,
+        )
+    )
+    return _HOLISTIC_DETECTOR
+
+
+def _resolve_video_source(video_url: Optional[str], clean_slug: str) -> Optional[str]:
+    """Ánh xạ đường dẫn video tương đối/tuyệt đối sang tệp cục bộ hoặc URL hợp lệ"""
+    url = (video_url or "").strip()
+    if url:
+        if url.startswith("http://") or url.startswith("https://"):
+            return url
+        clean_path = url.split("?", 1)[0].split("#", 1)[0]
+        if clean_path.startswith("/uploads/") or clean_path.startswith("uploads/"):
+            fname = os.path.basename(clean_path)
+            p = os.path.join(FRONTEND_UPLOADS_DIR, fname)
+            if os.path.isfile(p):
+                return p
+        if clean_path.startswith("/vsl400_videos/") or clean_path.startswith("vsl400_videos/"):
+            fname = os.path.basename(clean_path)
+            p = os.path.join(VSL400_VIDEOS_DIR, fname)
+            if os.path.isfile(p):
+                return p
+        if os.path.isfile(clean_path):
+            return clean_path
+
+    # Thử tìm theo slug chuẩn trong VSL400
+    if clean_slug and os.path.isdir(VSL400_VIDEOS_DIR):
+        fallback_front = os.path.join(VSL400_VIDEOS_DIR, f"{clean_slug}_front.mp4")
+        if os.path.isfile(fallback_front):
+            return fallback_front
+    return None
+
+
+def _has_valid_benchmark(clean_slug: str) -> bool:
+    if not clean_slug:
+        return False
+    npy_path = os.path.join(BENCHMARKS_DIR, f"{clean_slug}_benchmark.npy")
+    meta_path = os.path.join(BENCHMARKS_DIR, f"{clean_slug}_meta.json")
+    return os.path.isfile(npy_path) and os.path.isfile(meta_path) and os.path.getsize(npy_path) > 128
+
+
+def _extract_benchmark_for_video(video_source: str, word_name: str, clean_slug: str) -> Dict[str, Any]:
+    """Trích xuất chuỗi 75 điểm Landmarks MediaPipe Holistic (.npy + _meta.json) từ video"""
+    import cv2
+    import mediapipe as mp
+
+    t0 = time.time()
+    temp_file_path = None
+    local_video_path = video_source
+
+    try:
+        if video_source.startswith("http://") or video_source.startswith("https://"):
+            ext = os.path.splitext(video_source.split("?", 1)[0])[1] or ".mp4"
+            fd, temp_file_path = tempfile.mkstemp(suffix=ext)
+            os.close(fd)
+            urllib.request.urlretrieve(video_source, temp_file_path)
+            local_video_path = temp_file_path
+
+        if not os.path.isfile(local_video_path):
+            raise FileNotFoundError(f"Không tìm thấy tệp video: {local_video_path}")
+
+        cap = cv2.VideoCapture(local_video_path)
+        if not cap.isOpened():
+            raise RuntimeError(f"Không thể mở video bằng OpenCV: {os.path.basename(local_video_path)}")
+
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+        if fps <= 1.0 or fps > 120.0:
+            fps = 25.0
+        total_frames_est = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        # Giữ mật độ khung hình tối ưu (~25-30fps, tối đa ~180 khung hình/video)
+        frame_stride = max(1, total_frames_est // 180) if total_frames_est > 180 else 1
+        effective_fps = round(fps / frame_stride, 2)
+
+        frames_75 = []
+        lh_count = 0
+        rh_count = 0
+        frame_idx = 0
+
+        with _EXTRACTOR_LOCK:
+            detector = _get_holistic_detector()
+            while cap.isOpened():
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                if frame_idx % frame_stride != 0:
+                    frame_idx += 1
+                    continue
+                frame_idx += 1
+
+                # Thu nhỏ về tối đa 640px chiều rộng để tăng tốc trích xuất 3x mà vẫn giữ tọa độ chuẩn hóa [0..1]
+                h, w = frame.shape[:2]
+                if max(h, w) > 640:
+                    scale = 640.0 / max(h, w)
+                    frame = cv2.resize(frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                res = detector.detect(mp_img)
+
+                f75 = []
+                # 33 điểm Pose
+                if res.pose_landmarks and len(res.pose_landmarks) > 0:
+                    for lm in res.pose_landmarks:
+                        f75.append([float(lm.x), float(lm.y), float(lm.z)])
+                else:
+                    f75.extend([[0.0, 0.0, 0.0]] * 33)
+
+                # 21 điểm Left Hand
+                if res.left_hand_landmarks and len(res.left_hand_landmarks) > 0:
+                    lh_count += 1
+                    for lm in res.left_hand_landmarks:
+                        f75.append([float(lm.x), float(lm.y), float(lm.z)])
+                else:
+                    f75.extend([[0.0, 0.0, 0.0]] * 21)
+
+                # 21 điểm Right Hand
+                if res.right_hand_landmarks and len(res.right_hand_landmarks) > 0:
+                    rh_count += 1
+                    for lm in res.right_hand_landmarks:
+                        f75.append([float(lm.x), float(lm.y), float(lm.z)])
+                else:
+                    f75.extend([[0.0, 0.0, 0.0]] * 21)
+
+                frames_75.append(f75)
+
+        cap.release()
+
+        if len(frames_75) < 5:
+            raise ValueError(f"Video quá ngắn ({len(frames_75)} khung hình), cần tối thiểu 5 khung hình.")
+        if lh_count == 0 and rh_count == 0:
+            raise ValueError("Không nhận diện được bàn tay nào trong video. Hãy đảm bảo video đủ sáng và thấy rõ bàn tay.")
+
+        os.makedirs(BENCHMARKS_DIR, exist_ok=True)
+        npy_filename = f"{clean_slug}_benchmark.npy"
+        meta_filename = f"{clean_slug}_meta.json"
+        bench_npy = os.path.join(BENCHMARKS_DIR, npy_filename)
+        bench_meta = os.path.join(BENCHMARKS_DIR, meta_filename)
+
+        arr = np.array(frames_75, dtype=np.float32)
+        np.save(bench_npy, arr)
+
+        dom = "right"
+        if rh_count > 0 and lh_count > 0 and abs(rh_count - lh_count) < 5:
+            dom = "both"
+        elif lh_count > rh_count:
+            dom = "left"
+
+        meta = {
+            "word": word_name or clean_slug,
+            "slug": clean_slug,
+            "video_source": os.path.basename(local_video_path),
+            "num_frames": len(frames_75),
+            "fps": float(effective_fps),
+            "dominant_hand": dom,
+            "left_hand_frames": lh_count,
+            "right_hand_frames": rh_count,
+            "extracted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        with open(bench_meta, "w", encoding="utf-8") as jf:
+            json.dump(meta, jf, ensure_ascii=False, indent=2)
+
+        # Sinh kèm thumbnail cho video upload nếu chưa có
+        if os.path.dirname(os.path.abspath(local_video_path)) == os.path.abspath(FRONTEND_UPLOADS_DIR):
+            stem = os.path.splitext(local_video_path)[0]
+            thumb_path = f"{stem}_thumb.jpg"
+            if not os.path.exists(thumb_path):
+                _generate_video_thumbnail(local_video_path, thumb_path)
+
+        # Xóa cache benchmark để chấm điểm AI sử dụng ngay dữ liệu vừa trích xuất
+        BENCHMARK_CACHE.clear()
+
+        return {
+            "slug": clean_slug,
+            "word": word_name or clean_slug,
+            "num_frames": len(frames_75),
+            "fps": effective_fps,
+            "dominant_hand": dom,
+            "left_hand_frames": lh_count,
+            "right_hand_frames": rh_count,
+            "npy_file": npy_filename,
+            "meta_file": meta_filename,
+            "elapsed_sec": round(time.time() - t0, 2),
+        }
+    finally:
+        if temp_file_path and os.path.exists(temp_file_path):
+            try:
+                os.remove(temp_file_path)
+            except Exception:
+                pass
+
+
+def _fetch_core_words() -> List[Dict[str, Any]]:
+    """Tự động lấy danh sách từ điển chính thức từ NestJS Backend Core"""
+    try:
+        req = urllib.request.Request(f"{CORE_API_URL}/words", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, list):
+                return data
+    except Exception as e:
+        print(f"[Preprocess] Không thể gọi Core API ({CORE_API_URL}/words): {e}")
+    return []
+
+
+class WordPreprocessItem(BaseModel):
+    slug: Optional[str] = None
+    word: Optional[str] = None
+    name: Optional[str] = None
+    videoUrl: Optional[str] = None
+    videoFront: Optional[str] = None
+
+
+class PreprocessRequest(BaseModel):
+    words: Optional[List[WordPreprocessItem]] = None
+    slugs: Optional[List[str]] = None
+    force: Optional[bool] = False
+
+
+def _collect_candidate_words(provided_words: Optional[List[WordPreprocessItem]] = None) -> List[Dict[str, Any]]:
+    """Tổng hợp toàn bộ từ vựng từ Core DB, request, custom_words và thư mục video VSL400"""
+    by_slug: Dict[str, Dict[str, Any]] = {}
+
+    def register(slug_val: str, word_val: str, video_val: str, source: str):
+        clean_slug = _normalize_slug(slug_val or word_val)
+        if not clean_slug:
+            return
+        if clean_slug not in by_slug:
+            by_slug[clean_slug] = {
+                "slug": clean_slug,
+                "word": (word_val or clean_slug).strip(),
+                "videoUrl": (video_val or "").strip(),
+                "source": source,
+            }
+        else:
+            # Ưu tiên bổ sung videoUrl nếu bản trước bị trống
+            if not by_slug[clean_slug]["videoUrl"] and video_val:
+                by_slug[clean_slug]["videoUrl"] = video_val.strip()
+
+    # 1. Từ Core API PostgreSQL (nguồn chính xác nhất cho các từ mới duyệt)
+    for w in _fetch_core_words():
+        register(
+            w.get("slug") or "",
+            w.get("name") or w.get("word") or "",
+            w.get("videoUrl") or w.get("videoFront") or "",
+            "database",
+        )
+
+    # 2. Từ danh sách Frontend truyền kèm
+    if provided_words:
+        for w in provided_words:
+            register(
+                w.slug or "",
+                w.word or w.name or "",
+                w.videoUrl or w.videoFront or "",
+                "client",
+            )
+
+    # 3. Từ custom_words.json nội bộ
+    for w in load_custom_words():
+        register(
+            w.get("slug") or "",
+            w.get("word") or w.get("name") or "",
+            w.get("videoFront") or w.get("videoUrl") or "",
+            "custom_json",
+        )
+
+    # 4. Quét các tệp video *_front.mp4 có sẵn trong VSL400
+    if os.path.isdir(VSL400_VIDEOS_DIR):
+        for fname in sorted(os.listdir(VSL400_VIDEOS_DIR)):
+            if fname.endswith("_front.mp4"):
+                slug_from_file = fname[:-len("_front.mp4")]
+                register(slug_from_file, slug_from_file.replace("_", " ").capitalize(), f"/vsl400_videos/{fname}", "vsl400_dir")
+
+    return list(by_slug.values())
+
+
+def _compute_benchmark_status(provided_words: Optional[List[WordPreprocessItem]] = None) -> Dict[str, Any]:
+    candidates = _collect_candidate_words(provided_words)
+    ready_words = []
+    missing_words = []
+    no_video_words = []
+
+    for item in candidates:
+        slug = item["slug"]
+        has_bm = _has_valid_benchmark(slug)
+        resolved_video = _resolve_video_source(item["videoUrl"], slug)
+        entry = {
+            "slug": slug,
+            "word": item["word"],
+            "videoUrl": item["videoUrl"],
+            "hasVideo": bool(resolved_video),
+            "benchmarkReady": has_bm,
+            "source": item["source"],
+        }
+        if has_bm:
+            ready_words.append(entry)
+        elif resolved_video:
+            missing_words.append(entry)
+        else:
+            no_video_words.append(entry)
+
+    total_bm_files = (
+        len([f for f in os.listdir(BENCHMARKS_DIR) if f.endswith("_benchmark.npy")])
+        if os.path.exists(BENCHMARKS_DIR)
+        else 0
+    )
+
+    return {
+        "total_words": len(candidates),
+        "total_benchmark_files": total_bm_files,
+        "ready_count": len(ready_words),
+        "missing_count": len(missing_words),
+        "no_video_count": len(no_video_words),
+        "missing_words": missing_words,
+        "no_video_words": no_video_words,
+    }
+
+
+@app.get("/api/benchmarks/status")
+def get_benchmarks_status():
+    """Quét toàn bộ từ điển để kiểm tra từ nào đã có / chưa có file Landmarks .npy & .json"""
+    return _compute_benchmark_status(None)
+
+
+@app.post("/api/benchmarks/status")
+def post_benchmarks_status(req: Optional[PreprocessRequest] = None):
+    """Quét trạng thái benchmark dựa trên danh sách từ điển kết hợp giữa Frontend và Core DB"""
+    return _compute_benchmark_status(req.words if req else None)
+
+
+@app.post("/api/benchmarks/preprocess")
+def preprocess_benchmarks(req: Optional[PreprocessRequest] = None):
+    """Quét và trích xuất thực tế MediaPipe Holistic 75 Landmarks (.npy / _meta.json) cho các video chưa xử lý"""
+    t_start = time.time()
+    force = bool(req.force) if req else False
+    target_slugs = {_normalize_slug(s) for s in (req.slugs or []) if _normalize_slug(s)} if req else set()
+
+    candidates = _collect_candidate_words(req.words if req else None)
+    logs: List[str] = [
+        f"🔍 Đang quét {len(candidates)} từ vựng trong kho Từ điển & video mới duyệt..."
+    ]
+
+    extracted: List[Dict[str, Any]] = []
+    failed: List[Dict[str, Any]] = []
+    skipped_ready = 0
+    skipped_no_video = 0
+
+    to_process = []
+    for item in candidates:
+        slug = item["slug"]
+        if target_slugs and slug not in target_slugs:
+            continue
+        if not force and _has_valid_benchmark(slug):
+            skipped_ready += 1
+            continue
+        video_src = _resolve_video_source(item["videoUrl"], slug)
+        if not video_src:
+            skipped_no_video += 1
+            logs.append(f"⚠️ [{slug}] \"{item['word']}\": Bỏ qua do không tìm thấy tệp video ({item['videoUrl'] or 'chưa gắn video'}).")
+            continue
+        to_process.append((item, video_src))
+
+    if not to_process:
+        total_bm = len([f for f in os.listdir(BENCHMARKS_DIR) if f.endswith("_benchmark.npy")]) if os.path.exists(BENCHMARKS_DIR) else 0
+        logs.append(f"✅ Tất cả {skipped_ready} từ có video đều đã sẵn sàng khuôn mẫu Landmarks (.npy / .json). Không có video mới cần trích xuất.")
+        return {
+            "success": True,
+            "total_scanned": len(candidates),
+            "already_ready": skipped_ready,
+            "extracted_count": 0,
+            "failed_count": 0,
+            "skipped_no_video": skipped_no_video,
+            "total_benchmarks": total_bm,
+            "elapsed_sec": round(time.time() - t_start, 2),
+            "extracted": [],
+            "failed": [],
+            "logs": logs,
+        }
+
+    logs.append(f"🎯 Phát hiện {len(to_process)} video chưa trích xuất Landmarks AI. Bắt đầu xử lý bằng MediaPipe Holistic...")
+
+    for idx, (item, video_src) in enumerate(to_process, start=1):
+        slug = item["slug"]
+        word_name = item["word"]
+        try:
+            res = _extract_benchmark_for_video(video_src, word_name, slug)
+            extracted.append(res)
+            logs.append(
+                f"✅ ({idx}/{len(to_process)}) [{slug}] \"{word_name}\": Trích xuất thành công "
+                f"{res['num_frames']} khung hình ({res['fps']} fps, tay chính: {res['dominant_hand']}) "
+                f"→ {res['npy_file']} & {res['meta_file']} ({res['elapsed_sec']}s)"
+            )
+        except Exception as exc:
+            err_str = str(exc)
+            failed.append({"slug": slug, "word": word_name, "error": err_str})
+            logs.append(f"❌ ({idx}/{len(to_process)}) [{slug}] \"{word_name}\": Lỗi trích xuất — {err_str}")
+
+    total_bm = len([f for f in os.listdir(BENCHMARKS_DIR) if f.endswith("_benchmark.npy")]) if os.path.exists(BENCHMARKS_DIR) else 0
+    elapsed_total = round(time.time() - t_start, 2)
+    logs.append(
+        f"💾 Hoàn tất tiền xử lý trong {elapsed_total}s: Trích xuất mới {len(extracted)} từ, "
+        f"sẵn có {skipped_ready} từ, lỗi {len(failed)} từ. Tổng kho khuôn mẫu AI: {total_bm} từ sẵn sàng chấm điểm!"
+    )
+
+    return {
+        "success": len(failed) == 0 or len(extracted) > 0,
+        "total_scanned": len(candidates),
+        "already_ready": skipped_ready,
+        "extracted_count": len(extracted),
+        "failed_count": len(failed),
+        "skipped_no_video": skipped_no_video,
+        "total_benchmarks": total_bm,
+        "elapsed_sec": elapsed_total,
+        "extracted": extracted,
+        "failed": failed,
+        "logs": logs,
+    }
+
 
 def load_custom_words() -> List[Dict[str, Any]]:
     if os.path.exists(CUSTOM_WORDS_FILE):
@@ -473,22 +997,33 @@ def save_custom_words(words: List[Dict[str, Any]]):
     with open(CUSTOM_WORDS_FILE, "w", encoding="utf-8") as f:
         json.dump(words, f, ensure_ascii=False, indent=2)
 
+ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv"}
+
 @app.post("/api/upload_video")
 async def upload_video(file: UploadFile = File(...)):
     try:
-        ext = os.path.splitext(file.filename)[1]
-        if not ext:
+        raw_name = file.filename or "video.mp4"
+        ext = os.path.splitext(raw_name)[1].lower()
+        if ext not in ALLOWED_VIDEO_EXTS:
             ext = ".mp4"
-        safe_name = f"video_{int(time.time() * 1000)}{ext.lower()}"
+        os.makedirs(FRONTEND_UPLOADS_DIR, exist_ok=True)
+        stem = f"video_{int(time.time() * 1000)}"
+        safe_name = f"{stem}{ext}"
         dest_path = os.path.join(FRONTEND_UPLOADS_DIR, safe_name)
         with open(dest_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        
+
+        # Tự động tạo ảnh đại diện thumbnail từ khung hình giữa video
+        thumb_name = f"{stem}_thumb.jpg"
+        thumb_path = os.path.join(FRONTEND_UPLOADS_DIR, thumb_name)
+        thumb_ok = _generate_video_thumbnail(dest_path, thumb_path)
+
         video_url = f"/uploads/{safe_name}"
         return {
             "success": True,
             "filename": safe_name,
             "videoUrl": video_url,
+            "thumbnailUrl": f"/uploads/{thumb_name}" if thumb_ok else None,
             "message": "Video đã được tải lên thành công!"
         }
     except Exception as e:

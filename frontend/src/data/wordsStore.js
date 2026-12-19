@@ -7,8 +7,8 @@ const STORAGE_KEY = 'signlingo_custom_words';
 const TOPICS_STORAGE_KEY = 'signlingo_custom_topics';
 const EVENT_NAME = 'signlingo_data_updated';
 
-// Danh sách các ID từ seeding mẫu hoặc từ cũ cần loại bỏ triệt để
-const LEGACY_SEEDING_IDS = new Set(['w-hello', 'w-bye', 'w-family', 'w-alpha-a', 'w-num-5', 'vsl-chao', 'w-chao', 'chao']);
+// Danh sách các ID từ seeding mẫu cũ cần loại bỏ
+const LEGACY_SEEDING_IDS = new Set(['w-hello', 'w-bye', 'w-family', 'w-alpha-a', 'w-num-5', 'vsl-chao', 'w-chao']);
 
 // Lấy danh sách từ tùy chỉnh từ localStorage
 export function getCustomWords() {
@@ -22,13 +22,13 @@ export function getCustomWords() {
     const standardSlugs = new Set(DICTIONARY_WORDS.map(w => (w.slug || '').toLowerCase().trim()));
     const standardNames = new Set(DICTIONARY_WORDS.map(w => (w.word || '').toLowerCase().trim()));
 
-    // Lọc bỏ triệt để:
-    // 1. Các từ seeding ảnh/mock cũ hoặc từ 'chao'
+    // Lọc bỏ:
+    // 1. Các từ seeding ảnh/mock cũ (không lọc các từ người dùng/cộng đồng đã được Admin duyệt có cờ isCustom)
     // 2. Các từ chuẩn VSL400 bị lưu lặp vào STORAGE_KEY (không phải do người dùng tự tạo mới)
     const cleaned = list.filter(w => {
       if (!w || !w.word) return false;
       if (w.id && LEGACY_SEEDING_IDS.has(w.id)) return false;
-      if (w.slug === 'chao' || w.word === 'Chào') return false;
+      if (!w.isCustom && (w.slug === 'chao' || w.word === 'Chào')) return false;
       const vFront = String(w.videoFront || '');
       const vThumb = String(w.thumbnail || '');
       if (vFront.includes('unsplash.com') || vThumb.includes('unsplash.com')) return false;
@@ -86,7 +86,7 @@ export function getAllWords() {
 
   const addWord = (w) => {
     if (!w || !w.word) return;
-    if (w.slug === 'chao' || w.word === 'Chào') return;
+    if (!w.isCustom && (w.slug === 'chao' || w.word === 'Chào')) return;
     if (w.id && deletedIds.has(w.id)) return;
     if (w.slug && deletedIds.has(w.slug)) return;
 
@@ -278,32 +278,20 @@ export async function deleteWordById(wordId) {
   } catch (e) {}
 }
 
-// Tải video lên backend hoặc fallback sang Blob URL
+// Tải video lên máy chủ Python AI (KHÔNG âm thầm trả về blob: URL gây lỗi không xem được ở máy khác/Admin)
 export async function uploadVideoFile(file) {
-  // Tạo blob url dự phòng ngay lập tức để người dùng xem preview không có độ trễ
   const localPreviewUrl = URL.createObjectURL(file);
-
-  try {
-    const data = await aiApi.uploadVideo(file);
-    if (data && data.videoUrl) {
-      return {
-        success: true,
-        videoUrl: data.videoUrl, // /uploads/video_...mp4
-        previewUrl: localPreviewUrl,
-        filename: data.filename
-      };
-    }
-  } catch (e) {
-    console.warn('Backend upload không khả dụng, sử dụng Local Blob URL:', e);
+  const data = await aiApi.uploadVideo(file);
+  if (data && data.videoUrl) {
+    return {
+      success: true,
+      videoUrl: data.videoUrl, // /uploads/video_...mp4
+      thumbnailUrl: data.thumbnailUrl || null,
+      previewUrl: localPreviewUrl,
+      filename: data.filename,
+    };
   }
-
-  // Fallback: trả về local blob URL
-  return {
-    success: true,
-    videoUrl: localPreviewUrl,
-    previewUrl: localPreviewUrl,
-    filename: file.name
-  };
+  throw new Error('Máy chủ không trả về đường dẫn video hợp lệ. Vui lòng thử lại.');
 }
 
 // Hook React để tự động lắng nghe và cập nhật danh sách từ & chủ đề
@@ -346,24 +334,28 @@ export function useSignWords() {
               const n = (bw.name || bw.word || '').toLowerCase().trim();
               return !standardSlugs.has(s) && !standardNames.has(n);
             })
-            .map(bw => ({
-              id: bw.id,
-              word: bw.name || bw.word,
-              slug: bw.slug,
-              topic: bw.topicId || bw.topic || 'general',
-              topicLabel: bw.category || bw.topicLabel || 'Từ vựng thông dụng',
-              description: bw.meaning || bw.description || 'Thực hiện cử chỉ theo video mẫu.',
-              details: bw.usageTips || bw.details || '',
-              videoFront: bw.videoFront || bw.videoUrl || '/vsl400_videos/cam_on_front.mp4',
-              videoUrl: bw.videoUrl || bw.videoFront || '/vsl400_videos/cam_on_front.mp4',
-              videoLeft: bw.videoLeft || bw.videoSide || '/vsl400_videos/cam_on_left.mp4',
-              videoRight: bw.videoRight || '/vsl400_videos/cam_on_right.mp4',
-              videoSide: bw.videoLeft || bw.videoSide || bw.videoUrl || '/vsl400_videos/cam_on_left.mp4',
-              thumbnail: bw.thumbnailUrl || bw.thumbnail || (bw.slug ? `/vsl400_videos/${bw.slug}_thumb.jpg` : '/vsl400_videos/cam_on_thumb.jpg'),
-              difficulty: bw.difficulty || 'Dễ',
-              dialect: 'Toàn quốc',
-              isCustom: true
-            }));
+            .map(bw => {
+              const mainVideo = bw.videoFront || bw.videoUrl || '/vsl400_videos/cam_on_front.mp4';
+              const isExternalOrUpload = mainVideo.startsWith('/uploads/') || mainVideo.startsWith('http');
+              return {
+                id: bw.id,
+                word: bw.name || bw.word,
+                slug: bw.slug,
+                topic: bw.topicId || bw.topic || 'greeting',
+                topicLabel: bw.category || bw.topicLabel || 'Từ vựng thông dụng',
+                description: bw.meaning || bw.description || 'Thực hiện cử chỉ theo video mẫu.',
+                details: bw.usageTips || bw.details || '',
+                videoFront: mainVideo,
+                videoUrl: mainVideo,
+                videoLeft: bw.videoLeft || bw.videoSide || (isExternalOrUpload ? mainVideo : '/vsl400_videos/cam_on_left.mp4'),
+                videoRight: bw.videoRight || (isExternalOrUpload ? mainVideo : '/vsl400_videos/cam_on_right.mp4'),
+                videoSide: bw.videoLeft || bw.videoSide || mainVideo,
+                thumbnail: bw.thumbnailUrl || bw.thumbnail || (isExternalOrUpload ? '' : (bw.slug ? `/vsl400_videos/${bw.slug}_thumb.jpg` : '/vsl400_videos/cam_on_thumb.jpg')),
+                difficulty: bw.difficulty || 'Dễ',
+                dialect: 'Toàn quốc',
+                isCustom: true
+              };
+            });
 
           if (trulyCustomFromBackend.length > 0) {
             const local = getCustomWords();
@@ -437,9 +429,12 @@ export function useSignWords() {
 
     syncBackendWords();
 
-    const handleUpdate = () => {
+    const handleUpdate = (ev) => {
       setWords(getAllWords());
       setTopics(getAllTopics());
+      if (ev?.detail?.action === 'refresh') {
+        syncBackendWords();
+      }
     };
 
     window.addEventListener(EVENT_NAME, handleUpdate);

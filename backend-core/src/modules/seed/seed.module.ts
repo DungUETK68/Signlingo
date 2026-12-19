@@ -8,6 +8,8 @@ import { Sentence } from '../sentences/entities/sentence.entity';
 import { PracticeLog } from '../progress/entities/practice-log.entity';
 import { UserProgress } from '../progress/entities/user-progress.entity';
 import { ReviewItem } from '../adaptive/entities/review-item.entity';
+import { CommunityWord } from '../community/entities/community-word.entity';
+import { CommunityVote } from '../community/entities/community-vote.entity';
 import { SeedService } from './seed.service';
 
 @Module({
@@ -21,6 +23,8 @@ import { SeedService } from './seed.service';
       PracticeLog,
       UserProgress,
       ReviewItem,
+      CommunityWord,
+      CommunityVote,
     ]),
   ],
   providers: [SeedService],

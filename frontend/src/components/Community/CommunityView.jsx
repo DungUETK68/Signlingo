@@ -23,8 +23,11 @@ import { communityApi, resolveMediaUrl } from '../../services/api';
 import PostCommunityWordModal from './PostCommunityWordModal';
 import PageHeroBanner from '../common/PageHeroBanner';
 
+const MIN_COMMUNITY_VOTES = 10;
+const MIN_SUPPORT_RATE = 80;
+
 export default function CommunityView({ isAdmin = false }) {
-  // Tabs: 'explore' (Khám phá & Bình chọn) | 'my' (Từ của tôi) | 'admin_review' (Duyệt từ >= 80% - chỉ Admin)
+  // Tabs: 'explore' (Khám phá & Bình chọn) | 'my' (Từ của tôi) | 'admin_review' (Duyệt từ >= 10 phiếu & >= 80% - chỉ Admin)
   const [activeSubTab, setActiveSubTab] = useState('explore');
 
   const [communityWords, setCommunityWords] = useState([]);
@@ -167,7 +170,7 @@ export default function CommunityView({ isAdmin = false }) {
     if (!window.confirm(`Xác nhận PHÊ DUYỆT từ "${item.word}" và đưa chính thức vào Từ điển & Bài học VSL?`)) return;
 
     try {
-      await communityApi.approveWord(item.id, 'Cộng đồng ủng hộ trên 80% và đã được Quản trị viên duyệt chính thức.');
+      await communityApi.approveWord(item.id, 'Cộng đồng đạt tối thiểu 10 lượt bình chọn với tỉ lệ ủng hộ từ 80% trở lên và đã được Quản trị viên duyệt chính thức.');
       showToast(`Đã duyệt thành công từ "${item.word}" vào Từ điển chung! 🎉`);
       fetchCommunityData();
       window.dispatchEvent(new CustomEvent('signlingo_data_updated', { detail: { action: 'refresh' } }));
@@ -246,7 +249,7 @@ export default function CommunityView({ isAdmin = false }) {
         title="Cộng Đồng Ngôn Ngữ Ký Hiệu VSL"
         subtitle={
           <>
-            Nơi người học và cộng đồng đề xuất các từ vựng mới hoàn toàn chưa có trong từ điển. Các từ có <strong>tỉ lệ ủng hộ trên 80%</strong> sẽ tự động được gửi tới Quản trị viên để kiểm duyệt và đưa vào Từ điển chuẩn.
+            Nơi người học và cộng đồng đề xuất các từ vựng mới hoàn toàn chưa có trong từ điển. Các từ có <strong>ít nhất 10 người bỏ phiếu và tỉ lệ ủng hộ từ 80% trở lên</strong> sẽ tự động được gửi tới Quản trị viên để kiểm duyệt và đưa vào Từ điển chuẩn.
           </>
         }
         rightSlot={
@@ -310,7 +313,7 @@ export default function CommunityView({ isAdmin = false }) {
             }}
           >
             <ShieldCheck size={14} />
-            <span>Duyệt từ cộng đồng (≥80%)</span>
+            <span>Duyệt từ cộng đồng (≥10 phiếu, ≥80%)</span>
             {eligibleAdminWords.length > 0 && (
               <span style={{
                 fontSize: '0.68rem',
@@ -399,7 +402,8 @@ export default function CommunityView({ isAdmin = false }) {
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1.25rem' }}>
               {filteredWords.map((item) => {
-                const isOver80 = item.supportRate >= 80 && item.totalVotes >= 1;
+                const isEligible = item.supportRate >= MIN_SUPPORT_RATE && item.totalVotes >= MIN_COMMUNITY_VOTES;
+                const votesRemaining = Math.max(0, MIN_COMMUNITY_VOTES - (item.totalVotes || 0));
                 const isApproved = item.status === 'APPROVED';
                 const isRejected = item.status === 'REJECTED';
 
@@ -415,7 +419,7 @@ export default function CommunityView({ isAdmin = false }) {
                       borderRadius: 'var(--radius-xl)',
                       border: isApproved 
                         ? '2px solid #22c55e' 
-                        : isOver80 
+                        : isEligible 
                           ? '2px solid #38bdf8' 
                           : '1px solid var(--border-color)',
                       transition: 'transform 0.2s, box-shadow 0.2s'
@@ -426,7 +430,9 @@ export default function CommunityView({ isAdmin = false }) {
                       {item.videoFront ? (
                         <video
                           src={resolveMediaUrl(item.videoFront)}
+                          poster={item.thumbnail ? resolveMediaUrl(item.thumbnail) : undefined}
                           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                          muted
                           playsInline
                           preload="metadata"
                         />
@@ -473,13 +479,13 @@ export default function CommunityView({ isAdmin = false }) {
                           <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#ef4444', color: '#ffffff', padding: '0.2rem 0.55rem', borderRadius: 'var(--radius-pill)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', boxShadow: '0 2px 4px rgba(0,0,0,0.2)' }}>
                             <XCircle size={12} /> Bị từ chối
                           </span>
-                        ) : isOver80 ? (
+                        ) : isEligible ? (
                           <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#0284c7', color: '#ffffff', padding: '0.2rem 0.55rem', borderRadius: 'var(--radius-pill)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', boxShadow: '0 2px 4px rgba(0,0,0,0.2)' }}>
-                            <Award size={12} /> Đạt tiêu chuẩn duyệt (≥80%)
+                            <Award size={12} /> Đủ điều kiện duyệt (≥10 phiếu, ≥80%)
                           </span>
                         ) : (
-                          <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: 'rgba(15, 23, 42, 0.75)', color: '#ffffff', padding: '0.2rem 0.55rem', borderRadius: 'var(--radius-pill)', backdropFilter: 'blur(4px)' }}>
-                            Đang bình chọn
+                          <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: 'rgba(15, 23, 42, 0.78)', color: '#ffffff', padding: '0.2rem 0.55rem', borderRadius: 'var(--radius-pill)', backdropFilter: 'blur(4px)' }}>
+                            Đang bình chọn ({item.totalVotes || 0}/{MIN_COMMUNITY_VOTES} phiếu)
                           </span>
                         )}
                       </div>
@@ -521,11 +527,11 @@ export default function CommunityView({ isAdmin = false }) {
                       {/* Support Rate Progress Bar */}
                       <div style={{ marginTop: 'auto', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', fontSize: '0.78rem' }}>
-                          <span style={{ fontWeight: 800, color: isOver80 ? '#16a34a' : '#0284c7' }}>
+                          <span style={{ fontWeight: 800, color: isEligible ? '#16a34a' : '#0284c7' }}>
                             {item.supportRate}% Ủng hộ
                           </span>
                           <span style={{ color: '#64748b' }}>
-                            {item.upvotes} / {item.totalVotes} đánh giá
+                            {item.upvotes} / {item.totalVotes} lượt ({votesRemaining > 0 ? `cần thêm ${votesRemaining}` : 'đủ ≥10 phiếu'})
                           </span>
                         </div>
 
@@ -535,7 +541,7 @@ export default function CommunityView({ isAdmin = false }) {
                             style={{ 
                               width: `${Math.min(100, Math.max(0, item.supportRate))}%`, 
                               height: '100%', 
-                              backgroundColor: isOver80 ? '#22c55e' : '#0284c7', 
+                              backgroundColor: isEligible ? '#22c55e' : '#0284c7', 
                               borderRadius: 'var(--radius-pill)',
                               transition: 'width 0.3s ease'
                             }} 
@@ -551,7 +557,7 @@ export default function CommunityView({ isAdmin = false }) {
                               backgroundColor: '#f59e0b',
                               zIndex: 2
                             }} 
-                            title="Mốc 80% để Quản trị viên duyệt"
+                            title="Mốc ≥80% ủng hộ (cùng tối thiểu 10 người bỏ phiếu) để Quản trị viên duyệt"
                           />
                         </div>
 
@@ -637,7 +643,7 @@ export default function CommunityView({ isAdmin = false }) {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {myWords.map((item) => {
-                const isOver80 = item.supportRate >= 80 && item.totalVotes >= 1;
+                const isEligible = item.supportRate >= MIN_SUPPORT_RATE && item.totalVotes >= MIN_COMMUNITY_VOTES;
                 return (
                   <div key={item.id} className="mini-card" style={{ padding: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
@@ -685,11 +691,11 @@ export default function CommunityView({ isAdmin = false }) {
 
                     {/* Stats & Status */}
                     <div style={{ textAlign: 'right', minWidth: 160 }}>
-                      <div style={{ fontSize: '1rem', fontWeight: 900, color: isOver80 ? '#16a34a' : '#0284c7', marginBottom: '0.2rem' }}>
+                      <div style={{ fontSize: '1rem', fontWeight: 900, color: isEligible ? '#16a34a' : '#0284c7', marginBottom: '0.2rem' }}>
                         {item.supportRate}% Ủng hộ
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.4rem' }}>
-                        👍 {item.upvotes} • 👎 {item.downvotes} ({item.totalVotes} lượt)
+                        👍 {item.upvotes} • 👎 {item.downvotes} ({item.totalVotes}/{MIN_COMMUNITY_VOTES} lượt)
                       </div>
                       {item.status === 'APPROVED' ? (
                         <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#dcfce7', color: '#15803d', padding: '0.2rem 0.6rem', borderRadius: 'var(--radius-pill)' }}>
@@ -699,13 +705,13 @@ export default function CommunityView({ isAdmin = false }) {
                         <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#fee2e2', color: '#b91c1c', padding: '0.2rem 0.6rem', borderRadius: 'var(--radius-pill)' }}>
                           ✕ Từ chối
                         </span>
-                      ) : isOver80 ? (
+                      ) : isEligible ? (
                         <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#e0f2fe', color: '#0369a1', padding: '0.2rem 0.6rem', borderRadius: 'var(--radius-pill)' }}>
-                          ⭐ Đạt ≥80% (Chờ Admin duyệt)
+                          ⭐ Đạt ≥10 phiếu & ≥80% (Chờ Admin duyệt)
                         </span>
                       ) : (
                         <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#fef3c7', color: '#b45309', padding: '0.2rem 0.6rem', borderRadius: 'var(--radius-pill)' }}>
-                          Đang bình chọn
+                          Đang bình chọn ({item.totalVotes || 0}/{MIN_COMMUNITY_VOTES} phiếu)
                         </span>
                       )}
                     </div>
@@ -736,7 +742,7 @@ export default function CommunityView({ isAdmin = false }) {
           }}>
             <ShieldCheck size={22} color="#0284c7" flexShrink={0} />
             <div style={{ fontSize: '0.85rem' }}>
-              <strong>Khu vực Kiểm duyệt dành riêng cho Quản trị viên:</strong> Các từ dưới đây do cộng đồng đề xuất và đã đạt <strong>tỉ lệ ủng hộ từ 80% trở lên</strong>. Bạn có quyền kiểm tra video, quyết định <strong>Phê duyệt</strong> (tự động tích hợp vào Từ điển VSL chính thức & tạo Bài học) hoặc <strong>Từ chối</strong> kèm phản hồi.
+              <strong>Khu vực Kiểm duyệt dành riêng cho Quản trị viên:</strong> Các từ dưới đây do cộng đồng đề xuất và đã đạt <strong>tối thiểu 10 người bỏ phiếu cùng tỉ lệ ủng hộ từ 80% trở lên</strong>. Bạn có quyền kiểm tra video, quyết định <strong>Phê duyệt</strong> (tự động tích hợp vào Từ điển VSL chính thức & tạo Bài học) hoặc <strong>Từ chối</strong> kèm phản hồi.
             </div>
           </div>
 
@@ -747,7 +753,7 @@ export default function CommunityView({ isAdmin = false }) {
                 Không có từ vựng nào đang chờ duyệt
               </h3>
               <p style={{ fontSize: '0.85rem', color: '#94a3b8', margin: 0 }}>
-                Hiện tại tất cả các đề xuất đạt trên 80% ủng hộ đều đã được xử lý.
+                Hiện tại chưa có đề xuất nào đạt tối thiểu 10 người bỏ phiếu và từ 80% ủng hộ trở lên đang chờ xử lý.
               </p>
             </div>
           ) : (
@@ -923,11 +929,13 @@ export default function CommunityView({ isAdmin = false }) {
               </button>
             </div>
             <video
+              key={previewVideo.url}
               src={resolveMediaUrl(previewVideo.url)}
               controls
               autoPlay
+              loop
               playsInline
-              style={{ width: '100%', maxHeight: 420, display: 'block' }}
+              style={{ width: '100%', maxHeight: 420, display: 'block', backgroundColor: '#000000' }}
             />
           </div>
         </div>

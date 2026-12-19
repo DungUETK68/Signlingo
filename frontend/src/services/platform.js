@@ -132,14 +132,16 @@ export function resolveAngleVideoUrl(
     (wordObj?.slug ? `/vsl400_videos/${wordObj.slug}_front.mp4` : '') ||
     fallbackUrl;
 
+  const isVsl400Video = frontRaw && frontRaw.includes('/vsl400_videos/');
+
   if (angle === 'left') {
     const leftRaw =
       wordObj?.videoLeft ||
       (wordObj?.videoSide && wordObj.videoSide.includes('_left') ? wordObj.videoSide : '') ||
-      (frontRaw && frontRaw.includes('_front.mp4')
+      (isVsl400Video && frontRaw.includes('_front.mp4')
         ? frontRaw.replace('_front.mp4', '_left.mp4')
         : '') ||
-      (wordObj?.slug ? `/vsl400_videos/${wordObj.slug}_left.mp4` : '') ||
+      (isVsl400Video && wordObj?.slug ? `/vsl400_videos/${wordObj.slug}_left.mp4` : '') ||
       wordObj?.videoSide ||
       frontRaw;
     return resolveMediaUrl(leftRaw);
@@ -148,10 +150,10 @@ export function resolveAngleVideoUrl(
   if (angle === 'right') {
     const rightRaw =
       wordObj?.videoRight ||
-      (frontRaw && frontRaw.includes('_front.mp4')
+      (isVsl400Video && frontRaw.includes('_front.mp4')
         ? frontRaw.replace('_front.mp4', '_right.mp4')
         : '') ||
-      (wordObj?.slug ? `/vsl400_videos/${wordObj.slug}_right.mp4` : '') ||
+      (isVsl400Video && wordObj?.slug ? `/vsl400_videos/${wordObj.slug}_right.mp4` : '') ||
       frontRaw;
     return resolveMediaUrl(rightRaw);
   }
