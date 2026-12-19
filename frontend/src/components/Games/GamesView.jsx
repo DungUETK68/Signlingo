@@ -160,7 +160,7 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
   };
 
   // ==========================================
-  // 2. THỬ THÁCH HÀNH ĐỘNG 5 GIÂY (CAMERA & TRÍCH XUẤT KHUNG XƯƠNG HOLISTIC & CHẤM ĐIỂM AI THẬT)
+  // 2. THỬ THÁCH HÀNH ĐỘNG 5 GIÂY (1 CÂU / LƯỢT, ẨN VIDEO MẪU, CẮT CÂN BẰNG ĐẦU-CUỐI KHỚP VIDEO MẪU)
   // ==========================================
   // Camera & Tracking Refs
   const videoRef = useRef(null);
@@ -177,53 +177,100 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
     realLandmarks: []
   });
   const recordedFramesRef = useRef([]);
+  const captureStartTimeRef = useRef(0);
   const [badJoints, setBadJoints] = useState([]);
   const badJointsRef = useRef([]);
 
-  // Challenge Flow State
-  const [reflexQuestions, setReflexQuestions] = useState([]);
-  const [reflexIdx, setReflexIdx] = useState(0);
-  const [reflexPhase, setReflexPhase] = useState('ready'); // 'ready' | 'playing' | 'evaluating' | 'question_result' | 'game_over'
+  // Lưu tạm video webcam 5s trong RAM để đối chiếu đoạn đã cắt sau khi chấm (không gửi/lưu server)
+  const mediaRecorderRef = useRef(null);
+  const recordedChunksRef = useRef([]);
+  const userBlobUrlRef = useRef(null);
+  const [userRecordedVideoUrl, setUserRecordedVideoUrl] = useState(null);
+  const [showCompareVideo, setShowCompareVideo] = useState(false);
+  const compareUserVideoRef = useRef(null);
+
+  // Trạng thái 1 câu thử thách 5 giây (chỉ chuyển tiếp khi người dùng chọn sang câu khác)
+  const recentSlugsRef = useRef([]);
+  const [currentReflex, setCurrentReflex] = useState(null);
+  const currentReflexRef = useRef(null);
+  const [reflexPhase, setReflexPhase] = useState('ready'); // 'ready' | 'playing' | 'evaluating' | 'question_result'
   const reflexPhaseRef = useRef('ready');
   const [reflexTimer, setReflexTimer] = useState(5);
   const [reflexScore, setReflexScore] = useState(0);
-  const [reflexResultsHistory, setReflexResultsHistory] = useState([]); // Array of objects
+  const [reflexCompletedCount, setReflexCompletedCount] = useState(0);
+  const [reflexPassedCount, setReflexPassedCount] = useState(0);
   const [currentRoundPass, setCurrentRoundPass] = useState(false);
   const [currentEvalResult, setCurrentEvalResult] = useState(null);
   const reflexIntervalRef = useRef(null);
 
-  // Sinh 5 từ ngẫu nhiên cho lượt chơi thử thách 5s
-  const initReflexRound = useCallback(() => {
-    const all = getAllWords();
-    const eligible = all.filter(w => w.word && w.word.trim().length > 0);
-    const shuffled = [...eligible].sort(() => 0.5 - Math.random());
-    const selected = shuffled.slice(0, 5).map((w, idx) => ({
-      id: `ref-${idx}-${Date.now()}`,
-      word: w.word,
-      slug: w.slug || (
-        w.word.toLowerCase()
-          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-          .replace(/đ/g, 'd').replace(/Đ/g, 'd')
-          .replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '')
-      ),
-      tip: w.description || w.movement || 'Thực hiện động tác dứt khoát trước camera',
-      videoFront: w.videoFront,
-      wordObj: w
-    }));
+  const clearRecordedVideoBlob = useCallback(() => {
+    if (userBlobUrlRef.current) {
+      URL.revokeObjectURL(userBlobUrlRef.current);
+      userBlobUrlRef.current = null;
+    }
+    setUserRecordedVideoUrl(null);
+    setShowCompareVideo(false);
+  }, []);
 
-    setReflexQuestions(selected);
-    setReflexIdx(0);
+  // Chọn ngẫu nhiên 1 từ vựng mới (tránh lặp lại các từ vừa làm gần đây)
+  const pickRandomReflexWord = useCallback(() => {
+    const all = getAllWords();
+    const eligible = all.filter(w => w && w.word && w.word.trim().length > 0);
+    if (eligible.length === 0) return null;
+
+    const toSlug = (w) =>
+      w.slug ||
+      w.word
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'd')
+        .replace(/[^a-z0-9]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '');
+
+    const recentSet = new Set(recentSlugsRef.current);
+    let pool = eligible.filter(w => !recentSet.has(toSlug(w)));
+    if (pool.length === 0) {
+      recentSlugsRef.current = [];
+      pool = eligible;
+    }
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    const slug = toSlug(picked);
+    recentSlugsRef.current = [...recentSlugsRef.current.slice(-15), slug];
+
+    return {
+      id: `ref-${slug}-${Date.now()}`,
+      word: picked.word,
+      slug,
+      topicLabel: picked.topicLabel || picked.category || 'Từ vựng VSL',
+      tip: picked.description || picked.movement || 'Thực hiện động tác dứt khoát trước camera',
+      videoFront: picked.videoFront || picked.videoUrl,
+      wordObj: picked,
+    };
+  }, []);
+
+  // Chuyển sang 1 câu mới (ở trạng thái sẵn sàng, không tự đếm ngược trước khi người dùng bấm Bắt đầu)
+  const loadNextReflexQuestion = useCallback(() => {
+    if (reflexIntervalRef.current) {
+      clearInterval(reflexIntervalRef.current);
+      reflexIntervalRef.current = null;
+    }
+    const nextWord = pickRandomReflexWord();
+    currentReflexRef.current = nextWord;
+    setCurrentReflex(nextWord);
     reflexPhaseRef.current = 'ready';
     setReflexPhase('ready');
     setReflexTimer(5);
-    setReflexScore(0);
-    setReflexResultsHistory([]);
     setCurrentRoundPass(false);
     setCurrentEvalResult(null);
     setBadJoints([]);
     badJointsRef.current = [];
     recordedFramesRef.current = [];
-  }, []);
+    clearRecordedVideoBlob();
+  }, [pickRandomReflexWord, clearRecordedVideoBlob]);
 
   // Khởi động Camera ngay khi vào tab Reflex
   const startCamera = async () => {
@@ -270,6 +317,11 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
       clearInterval(reflexIntervalRef.current);
       reflexIntervalRef.current = null;
     }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {}
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
@@ -287,18 +339,20 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
     };
   };
 
-  // Tự động bật camera khi chuyển sang tab Reflex và chuẩn bị 5 câu
+  // Tự động bật camera khi chuyển sang tab Reflex và nạp 1 câu ngẫu nhiên
   useEffect(() => {
     if (mode === 'reflex') {
-      initReflexRound();
+      loadNextReflexQuestion();
       startCamera();
     } else {
       stopCamera();
+      clearRecordedVideoBlob();
     }
     return () => {
       stopCamera();
+      clearRecordedVideoBlob();
     };
-  }, [mode, initReflexRound]);
+  }, [mode, loadNextReflexQuestion, clearRecordedVideoBlob]);
 
   // Gắn stream vào video element
   useEffect(() => {
@@ -310,6 +364,38 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
       };
     }
   }, [cameraStream]);
+
+  // Khi xem đối chiếu đoạn video 5s đã cắt cân bằng đầu-cuối, lặp đúng khoảng [window_start_sec, window_end_sec]
+  useEffect(() => {
+    if (!showCompareVideo || !compareUserVideoRef.current || !currentEvalResult?.trimmed_info) return;
+    const vid = compareUserVideoRef.current;
+    const winStart = Number(currentEvalResult.trimmed_info.window_start_sec || 0);
+    const winEnd = Number(currentEvalResult.trimmed_info.window_end_sec || 5);
+
+    const seekToStart = () => {
+      try {
+        vid.currentTime = winStart;
+        vid.play().catch(() => {});
+      } catch (e) {}
+    };
+
+    const handleTimeUpdate = () => {
+      if (vid.currentTime >= winEnd) {
+        vid.currentTime = winStart;
+      }
+    };
+
+    vid.addEventListener('loadedmetadata', seekToStart);
+    vid.addEventListener('timeupdate', handleTimeUpdate);
+    if (vid.readyState >= 1) {
+      seekToStart();
+    }
+
+    return () => {
+      vid.removeEventListener('loadedmetadata', seekToStart);
+      vid.removeEventListener('timeupdate', handleTimeUpdate);
+    };
+  }, [showCompareVideo, userRecordedVideoUrl, currentEvalResult]);
 
   // Tích hợp MediaPipe Holistic qua Singleton Tracker toàn cục (0s độ trễ, đã warm-up)
   useEffect(() => {
@@ -338,11 +424,17 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
     };
   }, [cameraStatus, mode]);
 
-  // Bắt đầu câu hỏi 5 giây (Đếm ngược 5s)
-  const startFiveSecondCountdown = (questionIndex = reflexIdx) => {
+  // Bắt đầu ghi 5 giây cho câu hỏi hiện tại
+  const startFiveSecondCountdown = () => {
     if (cameraStatus !== 'active') {
       startCamera();
       return;
+    }
+
+    if (!currentReflexRef.current) {
+      const nextWord = pickRandomReflexWord();
+      currentReflexRef.current = nextWord;
+      setCurrentReflex(nextWord);
     }
 
     if (reflexIntervalRef.current) {
@@ -350,13 +442,43 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
       reflexIntervalRef.current = null;
     }
 
+    clearRecordedVideoBlob();
     reflexPhaseRef.current = 'playing';
     setReflexPhase('playing');
     setReflexTimer(5);
     recordedFramesRef.current = [];
+    captureStartTimeRef.current = Date.now();
     setBadJoints([]);
     badJointsRef.current = [];
     setCurrentEvalResult(null);
+
+    // Ghi tạm video webcam 5s trong RAM để cho phép xem lại đúng đoạn đã cắt sau khi chấm
+    try {
+      const activeStream = streamRef.current;
+      if (activeStream && typeof MediaRecorder !== 'undefined') {
+        recordedChunksRef.current = [];
+        let mimeType = 'video/webm;codecs=vp8';
+        if (!MediaRecorder.isTypeSupported(mimeType)) {
+          mimeType = MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '';
+        }
+        const recorder = new MediaRecorder(activeStream, mimeType ? { mimeType } : {});
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+        };
+        recorder.onstop = () => {
+          if (recordedChunksRef.current.length > 0) {
+            const blob = new Blob(recordedChunksRef.current, { type: mimeType || 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            userBlobUrlRef.current = url;
+            setUserRecordedVideoUrl(url);
+          }
+        };
+        mediaRecorderRef.current = recorder;
+        recorder.start(100);
+      }
+    } catch (recErr) {
+      console.warn('MediaRecorder notice trong Thử thách 5s:', recErr);
+    }
 
     let sec = 5;
     reflexIntervalRef.current = setInterval(() => {
@@ -368,134 +490,141 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
       if (sec <= 0) {
         clearInterval(reflexIntervalRef.current);
         reflexIntervalRef.current = null;
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          try {
+            mediaRecorderRef.current.stop();
+          } catch (e) {}
+        }
 
-        // Tiến hành đánh giá AI thật (Không cho mặc định là đúng)
-        evaluateCurrentReflex(questionIndex);
+        // Chấm điểm AI thực tế với cơ chế cắt cân bằng đầu-cuối theo độ dài video mẫu
+        evaluateCurrentReflex();
       }
     }, 1000);
   };
 
-  // Đánh giá cử chỉ 5s bằng AI thực tế (Backend FastAPI)
-  const evaluateCurrentReflex = async (questionIndex) => {
+  // Đánh giá cử chỉ 5s bằng AI thực tế (cắt đầu & cuối bằng nhau để khớp độ dài video mẫu)
+  const evaluateCurrentReflex = async () => {
     reflexPhaseRef.current = 'evaluating';
     setReflexPhase('evaluating');
 
     const framesToSend = [...recordedFramesRef.current];
-    const targetWord = reflexQuestions[questionIndex] || reflexQuestions[0];
-    const wordSlug = targetWord?.slug || (
-      targetWord?.word ? targetWord.word.toLowerCase()
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd').replace(/Đ/g, 'd')
-        .replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '')
-      : 'cam_on'
+    const elapsedSec = captureStartTimeRef.current
+      ? Math.max(1.0, Number(((Date.now() - captureStartTimeRef.current) / 1000).toFixed(2)))
+      : 5.0;
+    const targetWord = currentReflexRef.current || currentReflex || { word: 'Cảm ơn', slug: 'cam_on' };
+    const wordSlug = targetWord.slug || (
+      targetWord.word
+        ? targetWord.word
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'd')
+            .replace(/[^a-z0-9]/g, '_')
+            .replace(/_+/g, '_')
+            .replace(/^_|_$/g, '')
+        : 'cam_on'
     );
-
-    // 1. Kiểm tra xem người dùng có thực sự giơ tay và làm cử chỉ không
-    let handFramesCount = 0;
-    for (const f of framesToSend) {
-      const hasHand = f.slice(33, 75).some(pt => pt[0] !== 0 || pt[1] !== 0);
-      if (hasHand) handFramesCount++;
-    }
 
     let evalData = null;
 
-    // Nếu không có bàn tay nào hoặc cử chỉ quá ít (< 5 frames có tay trong suốt 5s) -> SAI ngay lập tức (0 điểm)
-    if (handFramesCount < 5 || framesToSend.length < 5) {
-      evalData = {
-        overall_score: 0,
-        passed: false,
-        feedbacks: ['Không phát hiện cử chỉ tay hợp lệ trong 5 giây! Bạn cần đưa tay vào khung hình và thực hiện ký hiệu rõ ràng.'],
-        bad_joints: [1, 2, 3, 4]
-      };
-    } else {
-      // 2. Gửi chuỗi frame thực tế lên Backend FastAPI để đánh giá thật
-      try {
-        let res = await fetch(`${AI_API_URL}/evaluate/${wordSlug}`, {
+    try {
+      // 1. Kiểm tra xem người dùng có thực sự giơ tay và làm cử chỉ trong 5s hay không
+      let handFramesCount = 0;
+      for (const f of framesToSend) {
+        const hasHand = f.slice(33, 75).some(pt => pt[0] !== 0 || pt[1] !== 0);
+        if (hasHand) handFramesCount++;
+      }
+
+      if (handFramesCount < 5 || framesToSend.length < 5) {
+        evalData = {
+          overall_score: 0,
+          angle_score: 0,
+          position_score: 0,
+          passed: false,
+          feedbacks: ['Không phát hiện cử chỉ tay hợp lệ trong 5 giây! Bạn cần đưa bàn tay vào khung hình và thực hiện ký hiệu rõ ràng.'],
+          bad_joints: [1, 2, 3, 4],
+        };
+      } else {
+        // 2. Gửi chuỗi frame 5 giây lên Backend FastAPI kèm cờ cắt cân bằng đầu-cuối khớp video mẫu
+        const res = await fetch(`${AI_API_URL}/evaluate/${wordSlug}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ landmarks: framesToSend })
+          body: JSON.stringify({
+            landmarks: framesToSend,
+            trim_to_ref_duration: true,
+            capture_duration_sec: elapsedSec,
+          }),
         });
 
         if (res.ok) {
           evalData = await res.json();
+        } else {
+          const errText = await res.text().catch(() => '');
+          throw new Error(errText || `HTTP ${res.status}`);
         }
-      } catch (err) {
-        console.warn('Lỗi gọi API evaluate trong Thử thách 5s:', err);
       }
-
-      // Fallback nếu mất kết nối server (đánh giá dựa trên độ tích cực của cử chỉ)
-      if (!evalData) {
-        const isActionValid = handFramesCount >= 18;
-        const score = isActionValid ? 84 : 45;
-        evalData = {
-          overall_score: score,
-          passed: isActionValid && score >= 80,
-          feedbacks: isActionValid
-            ? ['Cử chỉ khớp tốt với nhịp 5 giây!']
-            : ['Động tác chưa đủ biên độ hoặc sai tư thế.'],
-          bad_joints: isActionValid ? [] : [1, 2]
-        };
-      }
+    } catch (err) {
+      console.warn('Lỗi gọi API evaluate trong Thử thách 5s:', err);
+      evalData = {
+        overall_score: 0,
+        angle_score: 0,
+        position_score: 0,
+        passed: false,
+        feedbacks: ['Không thể kết nối máy chủ AI để đánh giá lúc này. Vui lòng kiểm tra kết nối và thử lại!'],
+        bad_joints: [],
+      };
     }
 
-    const passed = !!evalData.passed; // Điểm overall_score >= 80 mới được tính là Đúng
-    const finalScore = Math.round(evalData.overall_score || 0);
+    const passed = Boolean(evalData?.passed);
+    const finalScore = Math.round(evalData?.overall_score || 0);
 
     setCurrentRoundPass(passed);
     setCurrentEvalResult(evalData);
-    setBadJoints(evalData.bad_joints || []);
-    badJointsRef.current = evalData.bad_joints || [];
-
-    // Ghi nhận điểm số Thử thách 5s về NestJS Backend
-    progressApi.logPractice({
-      wordSlug: currentWordObj.slug || 'cam_on',
-      wordName: currentWordObj.word,
-      score: finalScore,
-      isPassed: passed,
-      badJoints: evalData.bad_joints || [],
-      mode: '5s_challenge',
-      durationSeconds: 5
-    });
+    setBadJoints(evalData?.bad_joints || []);
+    badJointsRef.current = evalData?.bad_joints || [];
+    setReflexCompletedCount(prev => prev + 1);
 
     if (passed) {
+      setReflexPassedCount(prev => prev + 1);
       setReflexScore(prev => prev + 100);
       confetti({ particleCount: 65, spread: 70 });
     }
 
-    setReflexResultsHistory(prev => [
-      ...prev,
-      {
-        word: targetWord.word,
-        passed,
+    // Ghi nhận kết quả Thử thách 5s về NestJS Backend (an toàn, không chặn UI nếu lỗi mạng)
+    progressApi
+      .logPractice({
+        wordSlug,
+        wordName: targetWord.word || 'Ký hiệu VSL',
         score: finalScore,
-        feedback: evalData.feedbacks?.[0] || (passed ? 'Cử chỉ chuẩn xác!' : 'Chưa đạt yêu cầu.')
-      }
-    ]);
+        isPassed: passed,
+        badJoints: evalData?.bad_joints || [],
+        mode: '5s_challenge',
+        durationSeconds: 5,
+      })
+      .catch(() => {});
 
     reflexPhaseRef.current = 'question_result';
     setReflexPhase('question_result');
   };
 
-  // Nút "Bắt đầu thử thách" (bắt đầu câu đầu tiên)
+  // Nút "Bắt đầu thử thách" hoặc "Thử lại câu này"
   const handleStartChallengeGame = () => {
-    initReflexRound();
-    startFiveSecondCountdown(0);
+    startFiveSecondCountdown();
   };
 
-  // Chuyển sang câu hỏi tiếp theo trong 5 câu
-  const handleNextReflexQuestion = () => {
-    if (reflexIdx < reflexQuestions.length - 1) {
-      const nextIdx = reflexIdx + 1;
-      setReflexIdx(nextIdx);
-      startFiveSecondCountdown(nextIdx);
-    } else {
-      reflexPhaseRef.current = 'game_over';
-      setReflexPhase('game_over');
-      confetti({ particleCount: 100, spread: 90 });
-    }
+  // Nút "Sang câu khác" / "Đổi câu khác"
+  const handleSwitchReflexWord = () => {
+    loadNextReflexQuestion();
   };
 
-  const currentReflex = reflexQuestions[reflexIdx] || { word: 'Cảm ơn', tip: 'Bàn tay mở chạm cằm đưa dứt khoát ra trước' };
+  const activeReflex = currentReflex || {
+    word: 'Cảm ơn',
+    slug: 'cam_on',
+    topicLabel: 'Chào hỏi & Giao tiếp',
+    tip: 'Thực hiện động tác dứt khoát trước camera',
+    videoFront: '/vsl400_videos/cam_on_front.mp4',
+  };
 
   return (
     <div>
@@ -712,31 +841,42 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
       )}
 
       {/* ============================================================== */}
-      {/* MODE 2: THỬ THÁCH 5 GIÂY (CAMERA & KHỚP XƯƠNG CÓ SẴN, 5 CÂU)   */}
+      {/* MODE 2: THỬ THÁCH 5 GIÂY (1 CÂU / LƯỢT, ẨN VIDEO MẪU)          */}
       {/* ============================================================== */}
       {mode === 'reflex' && (
         <div className="mini-card" style={{ padding: '1.5rem', textAlign: 'center' }}>
           {/* Header & Trạng thái Camera */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
                 ⚡ THỬ THÁCH HÀNH ĐỘNG 5 GIÂY
               </span>
-              {reflexPhase !== 'ready' && reflexPhase !== 'game_over' && (
+              <span style={{
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                backgroundColor: '#e0f2fe',
+                color: '#0369a1',
+                padding: '0.2rem 0.6rem',
+                borderRadius: 'var(--radius-pill)'
+              }}>
+                Ẩn video mẫu • 1 câu/lượt
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              {reflexCompletedCount > 0 && (
                 <span style={{
-                  fontSize: '0.78rem',
-                  fontWeight: 800,
-                  backgroundColor: '#e0f2fe',
-                  color: '#0369a1',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  color: '#475569',
+                  backgroundColor: '#f1f5f9',
                   padding: '0.2rem 0.6rem',
                   borderRadius: 'var(--radius-pill)'
                 }}>
-                  Câu {reflexIdx + 1} / 5
+                  Đạt: {reflexPassedCount}/{reflexCompletedCount}
                 </span>
               )}
-            </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span style={{
                 fontSize: '0.8rem',
                 fontWeight: 800,
@@ -759,27 +899,25 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
             </div>
           </div>
 
-          {/* KHUNG TỪ KHÓA MỤC TIÊU CỦA CÂU HỎI */}
-          {reflexPhase !== 'ready' && reflexPhase !== 'game_over' && (
-            <div style={{
-              backgroundColor: '#f0f9ff',
-              border: '2px dashed #0284c7',
-              borderRadius: 'var(--radius-xl)',
-              padding: '1.15rem 1rem',
-              marginBottom: '1rem',
-              animation: 'fadeIn 0.2s ease-out'
-            }}>
-              <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0284c7', letterSpacing: 0.5 }}>
-                HÃY THỰC HIỆN KÝ HIỆU TRONG 5 GIÂY:
-              </div>
-              <div style={{ fontSize: '2.5rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
-                "{currentReflex.word}"
-              </div>
-              <div style={{ fontSize: '0.85rem', color: '#64748b' }}>
-                💡 Gợi ý: {currentReflex.tip}
-              </div>
+          {/* KHUNG TỪ KHÓA MỤC TIÊU CỦA LƯỢT HIỆN TẠI (LUÔN HIỂN THỊ, ẨN VIDEO MẪU) */}
+          <div style={{
+            backgroundColor: '#f0f9ff',
+            border: '2px dashed #0284c7',
+            borderRadius: 'var(--radius-xl)',
+            padding: '1.1rem 1rem',
+            marginBottom: '1rem',
+            animation: 'fadeIn 0.2s ease-out'
+          }}>
+            <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#0284c7', letterSpacing: 0.5 }}>
+              HÃY THỰC HIỆN KÝ HIỆU TRONG 5 GIÂY ({activeReflex.topicLabel}):
             </div>
-          )}
+            <div style={{ fontSize: '2.35rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
+              &ldquo;{activeReflex.word}&rdquo;
+            </div>
+            <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
+              Video mẫu đã được ẩn • Thực hiện ký hiệu rõ ràng ở khoảng giữa 5 giây để AI cắt khớp đúng độ dài video mẫu và chấm điểm.
+            </div>
+          </div>
 
           {/* KHUNG CAMERA WEBCAM & LƯỚI KHỚP XƯƠNG (CÓ SẴN NGAY TỪ ĐẦU) */}
           <div style={{
@@ -842,10 +980,10 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
               }}>
                 <Sparkles size={40} color="#38bdf8" style={{ animation: 'spin 1.5s linear infinite' }} />
                 <div style={{ fontSize: '1.15rem', fontWeight: 900, marginTop: '0.85rem' }}>
-                  AI đang đối chiếu cử chỉ 5 giây...
+                  AI đang cắt khớp độ dài &amp; chấm điểm...
                 </div>
                 <div style={{ fontSize: '0.82rem', color: '#94a3b8', marginTop: '0.25rem' }}>
-                  Đang phân tích góc khớp và tính điểm độ chính xác
+                  Cắt cân bằng đầu &amp; cuối đoạn 5 giây bằng độ dài video mẫu rồi đối chiếu FastDTW
                 </div>
               </div>
             )}
@@ -899,20 +1037,30 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
                 }}>
                   <Zap size={28} />
                 </div>
-                <h4 style={{ color: 'white', fontSize: '1.25rem', fontWeight: 800, marginBottom: '0.4rem' }}>
-                  Camera & Khớp Xương Đã Sẵn Sàng!
+                <h4 style={{ color: 'white', fontSize: '1.22rem', fontWeight: 800, marginBottom: '0.4rem' }}>
+                  Sẵn sàng thử thách từ &ldquo;{activeReflex.word}&rdquo;?
                 </h4>
-                <p style={{ color: '#cbd5e1', fontSize: '0.85rem', maxWidth: 440, marginBottom: '1.25rem' }}>
-                  Mỗi lượt chơi gồm 5 câu liên tiếp. Ngay khi bấm bắt đầu, 1 từ ngẫu nhiên sẽ xuất hiện và bạn có đúng <strong>5 giây</strong> để làm cử chỉ trước camera. AI sẽ đối chiếu khớp xương thực tế để chấm Đúng hoặc Sai!
+                <p style={{ color: '#cbd5e1', fontSize: '0.84rem', maxWidth: 460, marginBottom: '1.25rem', lineHeight: 1.45 }}>
+                  Mỗi lượt thực hiện <strong>1 ký hiệu</strong> trong <strong>5 giây</strong> không hiện video mẫu. Sau khi hết giờ, AI tự cắt cân bằng đầu &amp; cuối về đúng độ dài video mẫu để chấm điểm chính xác!
                 </p>
-                <button
-                  className="btn-pill btn-green"
-                  style={{ padding: '0.85rem 2rem', fontSize: '1.05rem', fontWeight: 800, gap: '0.5rem' }}
-                  onClick={handleStartChallengeGame}
-                >
-                  <Play size={20} fill="white" />
-                  <span>BẮT ĐẦU THỬ THÁCH (5 CÂU)</span>
-                </button>
+                <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button
+                    className="btn-pill btn-green"
+                    style={{ padding: '0.82rem 1.75rem', fontSize: '1rem', fontWeight: 800, gap: '0.45rem' }}
+                    onClick={handleStartChallengeGame}
+                  >
+                    <Play size={19} fill="white" />
+                    <span>BẮT ĐẦU (5 GIÂY)</span>
+                  </button>
+                  <button
+                    className="btn-pill btn-secondary"
+                    style={{ padding: '0.82rem 1.25rem', fontSize: '0.9rem', fontWeight: 700, gap: '0.4rem', backgroundColor: 'rgba(255,255,255,0.92)' }}
+                    onClick={handleSwitchReflexWord}
+                  >
+                    <RefreshCw size={16} />
+                    <span>Đổi câu khác</span>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -967,23 +1115,23 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
             )}
           </div>
 
-          {/* KẾT QUẢ CỦA TỪNG CÂU SAU KHI ĐỐI CHIẾU AI (ĐÚNG HOẶC SAI RÕ RÀNG) */}
+          {/* KẾT QUẢ ĐÁNH GIÁ AI CHO CÂU HIỆN TẠI */}
           {reflexPhase === 'question_result' && (
             <div style={{
-              padding: '1.25rem 1.5rem',
+              padding: '1.25rem 1.4rem',
               borderRadius: 'var(--radius-lg)',
               backgroundColor: currentRoundPass ? '#f0fdf4' : '#fef2f2',
               border: '1.5px solid',
               borderColor: currentRoundPass ? '#86efac' : '#fca5a5',
               color: currentRoundPass ? '#15803d' : '#b91c1c',
-              marginBottom: '1.25rem',
+              marginBottom: '1.15rem',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: '0.5rem',
+              gap: '0.55rem',
               animation: 'fadeIn 0.2s ease-out'
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.1rem', fontWeight: 900 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.08rem', fontWeight: 900 }}>
                 {currentRoundPass ? (
                   <>
                     <CheckCircle2 size={24} color="#16a34a" />
@@ -992,105 +1140,129 @@ export default function GamesView({ onStartPracticeWord, initialMode = 'quiz' })
                 ) : (
                   <>
                     <XCircle size={24} color="#dc2626" />
-                    <span>CHƯA ĐẠT! CỬ CHỈ CHƯA CHUẨN HOẶC HẾT GIỜ (0 ĐIỂM)</span>
+                    <span>CHƯA ĐẠT! CỬ CHỈ CHƯA CHUẨN (CẦN ≥ 80 ĐIỂM)</span>
                   </>
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '0.9rem', fontWeight: 700, margin: '0.25rem 0' }}>
-                <span>Ký hiệu: <strong style={{ color: '#0f172a' }}>"{currentReflex.word}"</strong></span>
-                <span>•</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: '0.6rem', fontSize: '0.88rem', fontWeight: 700 }}>
+                <span>Ký hiệu: <strong style={{ color: '#0f172a' }}>&ldquo;{activeReflex.word}&rdquo;</strong></span>
                 <span style={{
-                  padding: '0.15rem 0.6rem',
+                  padding: '0.18rem 0.65rem',
                   borderRadius: 'var(--radius-pill)',
                   backgroundColor: currentRoundPass ? '#dcfce7' : '#fee2e2',
                   color: currentRoundPass ? '#15803d' : '#b91c1c',
                   fontWeight: 900
                 }}>
-                  Điểm AI: {currentEvalResult ? Math.round(currentEvalResult.overall_score) : 0}/100
+                  Điểm AI: {currentEvalResult ? Math.round(currentEvalResult.overall_score || 0) : 0}/100
                 </span>
+                {typeof currentEvalResult?.angle_score === 'number' && (
+                  <span style={{ padding: '0.16rem 0.55rem', borderRadius: 'var(--radius-pill)', backgroundColor: '#ffffff', color: '#334155', fontSize: '0.78rem', border: '1px solid #e2e8f0' }}>
+                    Hình tay: {Math.round(currentEvalResult.angle_score)}%
+                  </span>
+                )}
+                {typeof currentEvalResult?.position_score === 'number' && (
+                  <span style={{ padding: '0.16rem 0.55rem', borderRadius: 'var(--radius-pill)', backgroundColor: '#ffffff', color: '#334155', fontSize: '0.78rem', border: '1px solid #e2e8f0' }}>
+                    Vị trí &amp; Quỹ đạo: {Math.round(currentEvalResult.position_score)}%
+                  </span>
+                )}
               </div>
 
-              {currentEvalResult?.feedbacks?.[0] && (
-                <div style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600, maxWidth: 520, textAlign: 'center', lineHeight: 1.4 }}>
-                  💡 Nhận xét AI: {currentEvalResult.feedbacks[0]}
+              {currentEvalResult?.trimmed_info?.applied && (
+                <div style={{
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  color: '#0369a1',
+                  backgroundColor: '#e0f2fe',
+                  padding: '0.25rem 0.7rem',
+                  borderRadius: 'var(--radius-pill)'
+                }}>
+                  ✂️ Đã cắt cân bằng đầu &amp; cuối: {currentEvalResult.trimmed_info.capture_duration_sec}s → {currentEvalResult.trimmed_info.ref_duration_sec}s khớp video mẫu (bỏ {currentEvalResult.trimmed_info.trim_each_side_sec}s đầu &amp; {currentEvalResult.trimmed_info.trim_each_side_sec}s cuối)
+                </div>
+              )}
+
+              {currentEvalResult?.feedbacks?.length > 0 && (
+                <div style={{ fontSize: '0.84rem', color: '#475569', fontWeight: 600, maxWidth: 560, textAlign: 'center', lineHeight: 1.45 }}>
+                  💡 {currentEvalResult.feedbacks.join(' · ')}
+                </div>
+              )}
+
+              {/* Tùy chọn mở xem video mẫu & đoạn đã cắt đối chiếu SAU KHI đã chấm xong */}
+              {activeReflex.videoFront && (
+                <button
+                  type="button"
+                  className="btn-pill btn-secondary btn-sm"
+                  onClick={() => setShowCompareVideo(prev => !prev)}
+                  style={{ marginTop: '0.25rem', fontSize: '0.78rem', fontWeight: 700 }}
+                >
+                  <Play size={13} />
+                  <span>{showCompareVideo ? 'Ẩn video đối chiếu' : 'Xem video mẫu & đoạn đã cắt đối chiếu'}</span>
+                </button>
+              )}
+
+              {showCompareVideo && (
+                <div style={{
+                  width: '100%',
+                  display: 'grid',
+                  gridTemplateColumns: userRecordedVideoUrl ? 'repeat(auto-fit, minmax(220px, 1fr))' : '1fr',
+                  gap: '0.75rem',
+                  marginTop: '0.5rem',
+                  textAlign: 'left'
+                }}>
+                  <div style={{ backgroundColor: '#0f172a', borderRadius: '12px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
+                    <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', fontWeight: 800, color: '#38bdf8', backgroundColor: '#1e293b' }}>
+                      Video mẫu chuẩn: &ldquo;{activeReflex.word}&rdquo;
+                    </div>
+                    <video
+                      key={activeReflex.videoFront}
+                      src={resolveAngleVideoUrl(activeReflex.wordObj || activeReflex, 'front')}
+                      controls
+                      autoPlay
+                      loop
+                      muted
+                      playsInline
+                      style={{ width: '100%', aspectRatio: '16/10', objectFit: 'contain', display: 'block' }}
+                    />
+                  </div>
+
+                  {userRecordedVideoUrl && (
+                    <div style={{ backgroundColor: '#0f172a', borderRadius: '12px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
+                      <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', fontWeight: 800, color: '#4ade80', backgroundColor: '#1e293b' }}>
+                        Đoạn 5s của bạn (đã cắt {currentEvalResult?.trimmed_info?.window_start_sec ?? 0}s–{currentEvalResult?.trimmed_info?.window_end_sec ?? 5}s)
+                      </div>
+                      <video
+                        ref={compareUserVideoRef}
+                        src={userRecordedVideoUrl}
+                        controls
+                        autoPlay
+                        muted
+                        playsInline
+                        style={{ width: '100%', aspectRatio: '16/10', objectFit: 'cover', transform: 'scaleX(-1)', display: 'block' }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )}
 
-          {/* MÀN HÌNH TỔNG KẾT KHI HOÀN THÀNH CẢ 5 CÂU THỬ THÁCH */}
-          {reflexPhase === 'game_over' && (
-            <div style={{
-              padding: '1.75rem',
-              borderRadius: 'var(--radius-xl)',
-              backgroundColor: '#ffffff',
-              border: '2px solid #e2e8f0',
-              marginBottom: '1.25rem',
-              boxShadow: 'var(--card-shadow)',
-              animation: 'fadeIn 0.25s ease-out'
-            }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: '0.4rem' }}>🏆</div>
-              <h3 style={{ fontSize: '1.5rem', fontWeight: 900, color: '#1e293b', marginBottom: '0.35rem' }}>
-                Tổng Kết Lượt Thử Thách 5 Giây!
-              </h3>
-              <p style={{ fontSize: '0.92rem', color: '#64748b', marginBottom: '1rem' }}>
-                Bạn đã vượt qua{' '}
-                <strong style={{ color: '#0284c7' }}>
-                  {reflexResultsHistory.filter(r => r.passed).length} / {reflexQuestions.length}
-                </strong>{' '}
-                câu hỏi phản xạ tốc độ cao.
-              </p>
-              <div style={{ fontSize: '2.5rem', fontWeight: 900, color: '#0284c7', marginBottom: '1.25rem' }}>
-                +{reflexScore} XP
-              </div>
-
-              {/* Bảng chi tiết kết quả 5 câu */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.65rem', marginBottom: '1.5rem' }}>
-                {reflexResultsHistory.map((item, idx) => (
-                  <div key={idx} style={{
-                    padding: '0.65rem 0.85rem',
-                    borderRadius: 'var(--radius-md)',
-                    backgroundColor: item.passed ? '#f0fdf4' : '#fff7ed',
-                    border: '1.5px solid',
-                    borderColor: item.passed ? '#86efac' : '#fed7aa',
-                    textAlign: 'left'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 800, color: item.passed ? '#16a34a' : '#ea580c' }}>
-                        Câu {idx + 1}: {item.word}
-                      </span>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 900, color: item.passed ? '#16a34a' : '#ea580c' }}>
-                        {item.passed ? `✓ ${item.score}đ` : `✗ ${item.score}đ`}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {item.feedback}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
+          {/* NÚT THAO TÁC SAU KHI CHẤM XONG (CHỈ CHUYỂN KHI NGƯỜI DÙNG CHỌN SANG CÂU KHÁC) */}
+          {reflexPhase === 'question_result' && (
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <button
-                className="btn-pill btn-primary"
-                style={{ padding: '0.75rem 1.75rem', fontWeight: 800 }}
+                className="btn-pill btn-secondary"
+                style={{ minWidth: 175, padding: '0.82rem 1.4rem', fontWeight: 800, fontSize: '0.92rem' }}
                 onClick={handleStartChallengeGame}
               >
                 <RotateCcw size={16} />
-                <span>Chơi lại lượt mới (5 từ ngẫu nhiên khác)</span>
+                <span>Thử lại câu này</span>
               </button>
-            </div>
-          )}
-
-          {/* NÚT THAO TÁC TIẾP THEO KHI KẾT THÚC CÂU */}
-          {reflexPhase === 'question_result' && (
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
               <button
                 className="btn-pill btn-primary"
-                style={{ minWidth: 220, padding: '0.85rem 1.75rem', fontWeight: 800, fontSize: '0.95rem' }}
-                onClick={handleNextReflexQuestion}
+                style={{ minWidth: 205, padding: '0.82rem 1.65rem', fontWeight: 800, fontSize: '0.95rem' }}
+                onClick={handleSwitchReflexWord}
               >
-                <span>{reflexIdx < reflexQuestions.length - 1 ? `CÂU TIẾP THEO (${reflexIdx + 2}/5)` : 'XEM TỔNG KẾT'}</span>
+                <span>Sang câu khác</span>
                 <ChevronRight size={18} />
               </button>
             </div>

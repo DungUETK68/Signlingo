@@ -104,6 +104,8 @@ FINGER_CHAINS = {
 
 class EvaluateRequest(BaseModel):
     landmarks: List[List[List[float]]]  # Shape: (M_frames, 75, 3)
+    trim_to_ref_duration: Optional[bool] = False
+    capture_duration_sec: Optional[float] = None
 
 def normalize_spatial(sequence: np.ndarray) -> np.ndarray:
     """Chuẩn hóa tọa độ theo vai hoặc trọng tâm thân trên"""
@@ -215,11 +217,18 @@ def detect_active_motion_range(hand_seq: np.ndarray, fps: float = 25.0):
     end_sec = round(end_frame / fps, 2)
     return start_frame, end_frame, start_sec, end_sec
 
-def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") -> dict:
+def process_evaluation(
+    landmarks: List[List[List[float]]],
+    word_slug: str = "",
+    trim_to_ref_duration: bool = False,
+    capture_duration_sec: Optional[float] = None,
+) -> dict:
     clean_slug = (word_slug or "").lower().replace("-", "_").strip()
     ref_seq, meta = get_word_benchmark(clean_slug)
     word_display = meta.get("word", meta.get("gloss", clean_slug.capitalize() if clean_slug else "Từ vựng"))
     ref_fps = float(meta.get("fps", 25.0))
+    if ref_fps <= 1.0 or ref_fps > 120.0:
+        ref_fps = 25.0
     user_fps = 25.0
 
     if ref_seq is None or len(ref_seq) == 0:
@@ -255,6 +264,44 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
             "feedbacks": ["Chưa nhận diện đủ chuyển động tay. Hãy đưa bàn tay vào khung hình!"],
         }
 
+    # Cắt cân bằng đầu & cuối cho chế độ Thử thách 5 giây để khớp đúng độ dài video mẫu
+    trimmed_info = None
+    ref_duration_sec = round(len(ref_seq) / ref_fps, 2)
+    if trim_to_ref_duration:
+        cap_dur = float(capture_duration_sec) if (capture_duration_sec and capture_duration_sec > 0) else 5.0
+        orig_len = int(usr_raw.shape[0])
+        user_fps = max(5.0, orig_len / cap_dur)
+
+        if cap_dur > ref_duration_sec and orig_len > 5:
+            keep_ratio = max(0.1, min(1.0, ref_duration_sec / cap_dur))
+            keep_frames = max(5, min(orig_len, int(round(orig_len * keep_ratio))))
+            trim_total = orig_len - keep_frames
+            trim_start = trim_total // 2
+            trim_end = trim_total - trim_start
+            usr_raw = usr_raw[trim_start : orig_len - trim_end]
+            each_side_sec = round((cap_dur - ref_duration_sec) / 2.0, 2)
+            window_start_sec = each_side_sec
+            window_end_sec = round(each_side_sec + ref_duration_sec, 2)
+        else:
+            trim_start = 0
+            trim_end = 0
+            each_side_sec = 0.0
+            window_start_sec = 0.0
+            window_end_sec = round(cap_dur, 2)
+
+        trimmed_info = {
+            "applied": True,
+            "capture_duration_sec": round(cap_dur, 2),
+            "ref_duration_sec": ref_duration_sec,
+            "trim_each_side_sec": each_side_sec,
+            "window_start_sec": window_start_sec,
+            "window_end_sec": window_end_sec,
+            "original_frames": orig_len,
+            "trimmed_frames": int(usr_raw.shape[0]),
+            "trim_start_frames": int(trim_start),
+            "trim_end_frames": int(trim_end),
+        }
+
     usr_seq = normalize_spatial(usr_raw)
     usr_pose = usr_seq[:, :33, :]
     T_u = len(usr_seq)
@@ -262,6 +309,29 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
     # 1. Nhận diện tay hoạt động chính & cử động 2 tay của người học
     u_lh_valid = [t for t in range(T_u) if np.any(usr_seq[t, 33:54] != 0)]
     u_rh_valid = [t for t in range(T_u) if np.any(usr_seq[t, 54:75] != 0)]
+
+    if len(u_lh_valid) < 3 and len(u_rh_valid) < 3:
+        no_hand_resp = {
+            "word": word_display,
+            "word_slug": clean_slug,
+            "overall_score": 0.0,
+            "passed": False,
+            "dtw_score": 0.0,
+            "angle_score": 0.0,
+            "position_score": 0.0,
+            "user_action_start_sec": 0.0,
+            "ref_action_start_sec": 0.0,
+            "time_offset_sec": 0.0,
+            "bad_joints": list(range(21)),
+            "feedbacks": [
+                "Không phát hiện cử chỉ bàn tay hợp lệ trong khung thời gian đánh giá. Hãy đưa tay vào khung hình và thực hiện ký hiệu ở giữa khoảng 5 giây!"
+                if trim_to_ref_duration
+                else "Chưa phát hiện bàn tay trong khung hình. Hãy đưa tay lên rõ ràng!"
+            ],
+        }
+        if trimmed_info is not None:
+            no_hand_resp["trimmed_info"] = trimmed_info
+        return no_hand_resp
 
     u_lh_disp = float(np.max([np.linalg.norm(usr_seq[t, 33, :2] - usr_seq[u_lh_valid[0], 33, :2]) for t in u_lh_valid])) if len(u_lh_valid) > 1 else 0.0
     u_rh_disp = float(np.max([np.linalg.norm(usr_seq[t, 54, :2] - usr_seq[u_rh_valid[0], 54, :2]) for t in u_rh_valid])) if len(u_rh_valid) > 1 else 0.0
@@ -402,7 +472,7 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
     if not feedbacks and passed:
         feedbacks.append(f"Tuyệt vời! Cử chỉ '{word_display}' của bạn rất chuẩn xác.")
 
-    return {
+    result_payload = {
         "word": word_display,
         "word_slug": clean_slug,
         "overall_score": overall_score,
@@ -417,10 +487,18 @@ def process_evaluation(landmarks: List[List[List[float]]], word_slug: str = "") 
         "bad_joints": sorted(list(set(bad_joints))),
         "feedbacks": feedbacks,
     }
+    if trimmed_info is not None:
+        result_payload["trimmed_info"] = trimmed_info
+    return result_payload
 
 @app.post("/api/evaluate/{word_slug}")
 def evaluate_word(word_slug: str, req: EvaluateRequest):
-    return process_evaluation(req.landmarks, word_slug=word_slug)
+    return process_evaluation(
+        req.landmarks,
+        word_slug=word_slug,
+        trim_to_ref_duration=bool(req.trim_to_ref_duration),
+        capture_duration_sec=req.capture_duration_sec,
+    )
 
 @app.get("/api/benchmarks")
 def list_benchmarks():
