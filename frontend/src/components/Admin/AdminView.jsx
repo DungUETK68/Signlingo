@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSignWords, deleteWordById } from '../../data/wordsStore';
-import { userApi, aiApi, contributionsApi, resolveMediaUrl } from '../../services/api';
+import { userApi, aiApi, contributionsApi, communityApi, dictionaryApi, resolveMediaUrl } from '../../services/api';
 import AddWordModal from './AddWordModal';
 import ContributeWordModal from '../Contributions/ContributeWordModal';
 import {
@@ -39,24 +39,47 @@ export default function AdminView() {
 
   // Processing state
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isScanningBenchmarks, setIsScanningBenchmarks] = useState(false);
+  const [benchmarkStatus, setBenchmarkStatus] = useState(null);
   const [processedLog, setProcessedLog] = useState([]);
   const [usersList, setUsersList] = useState([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
 
-  // Contributions state & handlers
+  // Contributions & Eligible Community Words state & handlers
   const [adminContributions, setAdminContributions] = useState([]);
+  const [eligibleCommunityWords, setEligibleCommunityWords] = useState([]);
   const [isLoadingContributions, setIsLoadingContributions] = useState(false);
   const [contributionSearch, setContributionSearch] = useState('');
   const [contributionStatus, setContributionStatus] = useState('all');
   const [editingContribution, setEditingContribution] = useState(null);
   const [isContributionModalOpen, setIsContributionModalOpen] = useState(false);
-  const [rejectModalState, setRejectModalState] = useState({ isOpen: false, item: null, reason: '' });
+  const [rejectModalState, setRejectModalState] = useState({ isOpen: false, item: null, reason: '', isCommunity: false });
+
+  const isVideoUrl = (url) => {
+    if (!url || typeof url !== 'string') return false;
+    const lower = url.toLowerCase().split('?')[0];
+    return (
+      lower.endsWith('.mp4') ||
+      lower.endsWith('.webm') ||
+      lower.endsWith('.mov') ||
+      lower.endsWith('.m4v') ||
+      lower.endsWith('.ogg') ||
+      lower.startsWith('blob:') ||
+      lower.startsWith('/uploads/') ||
+      lower.includes('/uploads/') ||
+      lower.includes('/vsl400_videos/')
+    );
+  };
 
   const fetchAdminContributions = async () => {
     setIsLoadingContributions(true);
     try {
-      const data = await contributionsApi.getAllContributions();
-      setAdminContributions(Array.isArray(data) ? data : []);
+      const [contribData, communityEligible] = await Promise.all([
+        contributionsApi.getAllContributions().catch(() => []),
+        communityApi.getAdminEligibleWords().catch(() => []),
+      ]);
+      setAdminContributions(Array.isArray(contribData) ? contribData : []);
+      setEligibleCommunityWords(Array.isArray(communityEligible) ? communityEligible : []);
     } catch (err) {
       console.warn('Lỗi tải danh sách đóng góp từ vựng:', err);
     } finally {
@@ -64,15 +87,31 @@ export default function AdminView() {
     }
   };
 
+  const fetchBenchmarkStatus = async () => {
+    setIsScanningBenchmarks(true);
+    try {
+      const dbWords = await dictionaryApi.getWords().catch(() => []);
+      const status = await aiApi.getBenchmarkStatus(dbWords);
+      setBenchmarkStatus(status);
+    } catch (err) {
+      console.warn('Lỗi quét trạng thái Landmarks AI:', err);
+    } finally {
+      setIsScanningBenchmarks(false);
+    }
+  };
+
   useEffect(() => {
     fetchAdminContributions();
+    if (tab === 'preprocessing') {
+      fetchBenchmarkStatus();
+    }
   }, [tab]);
 
   const handleApproveContribution = async (item) => {
     if (!window.confirm(`Xác nhận DUYỆT từ "${item.word}" và đưa vào Từ điển chung?`)) return;
     try {
       await contributionsApi.approveContribution(item.id, 'Đã kiểm duyệt và đưa vào từ điển chính thức.');
-      showToast(`Đã duyệt từ "${item.word}" và tích hợp vào từ điển thành công! 🎉`);
+      showToast(`Đã duyệt từ "${item.word}" và tích hợp vào từ điển thành công! Bạn có thể sang tab Tiền xử lý .npy để trích xuất Landmarks AI. 🎉`);
       fetchAdminContributions();
       window.dispatchEvent(new CustomEvent('signlingo_data_updated', { detail: { action: 'refresh' } }));
     } catch (err) {
@@ -80,10 +119,23 @@ export default function AdminView() {
     }
   };
 
-  const handleOpenRejectModal = (item) => {
+  const handleApproveCommunityWord = async (item) => {
+    if (!window.confirm(`Xác nhận DUYỆT đề xuất cộng đồng "${item.word}" (${item.upvotes}/${item.totalVotes} phiếu · ${item.supportRate}%) vào Từ điển chung?`)) return;
+    try {
+      await communityApi.approveWord(item.id, 'Cộng đồng đạt tối thiểu 10 lượt bình chọn và ≥80% ủng hộ, đã được Quản trị viên phê duyệt chính thức.');
+      showToast(`Đã duyệt từ cộng đồng "${item.word}" vào Từ điển chung! Hãy chạy "Tiền xử lý .npy" để chấm điểm AI. 🎉`);
+      fetchAdminContributions();
+      window.dispatchEvent(new CustomEvent('signlingo_data_updated', { detail: { action: 'refresh' } }));
+    } catch (err) {
+      showToast(`Lỗi duyệt từ cộng đồng: ${err.message || 'Thao tác thất bại'}`);
+    }
+  };
+
+  const handleOpenRejectModal = (item, isCommunity = false) => {
     setRejectModalState({
       isOpen: true,
       item,
+      isCommunity,
       reason: 'Cử chỉ chưa rõ nét hoặc góc quay bị che khuất. Vui lòng đóng góp lại.'
     });
   };
@@ -91,9 +143,14 @@ export default function AdminView() {
   const handleConfirmReject = async () => {
     if (!rejectModalState.item) return;
     try {
-      await contributionsApi.rejectContribution(rejectModalState.item.id, rejectModalState.reason);
-      showToast(`Đã từ chối từ đóng góp "${rejectModalState.item.word}".`);
-      setRejectModalState({ isOpen: false, item: null, reason: '' });
+      if (rejectModalState.isCommunity) {
+        await communityApi.rejectWord(rejectModalState.item.id, rejectModalState.reason);
+        showToast(`Đã từ chối đề xuất cộng đồng "${rejectModalState.item.word}".`);
+      } else {
+        await contributionsApi.rejectContribution(rejectModalState.item.id, rejectModalState.reason);
+        showToast(`Đã từ chối từ đóng góp "${rejectModalState.item.word}".`);
+      }
+      setRejectModalState({ isOpen: false, item: null, reason: '', isCommunity: false });
       fetchAdminContributions();
     } catch (err) {
       showToast(`Lỗi từ chối: ${err.message || 'Thao tác thất bại'}`);
@@ -112,8 +169,8 @@ export default function AdminView() {
   };
 
   const pendingContributionsCount = useMemo(() => {
-    return adminContributions.filter(c => c.status === 'PENDING').length;
-  }, [adminContributions]);
+    return adminContributions.filter(c => c.status === 'PENDING').length + eligibleCommunityWords.length;
+  }, [adminContributions, eligibleCommunityWords]);
 
   const filteredAdminContributions = useMemo(() => {
     return adminContributions.filter(c => {
@@ -173,25 +230,43 @@ export default function AdminView() {
     showToast('Đã cập nhật trạng thái hoạt động của tài khoản');
   };
 
-  const triggerPreprocessing = async () => {
+  const triggerPreprocessing = async (specificSlug = null, force = false) => {
     setIsProcessing(true);
-    setProcessedLog(['🚀 Quét toàn bộ video chuyên gia trong kho VSL400...']);
+    setProcessedLog([
+      specificSlug
+        ? `🚀 Đang trích xuất lại chuỗi 75 điểm Landmarks MediaPipe Holistic cho từ "${specificSlug}"...`
+        : '🚀 Đang kết nối máy chủ Python AI để quét toàn bộ từ vựng & video mới duyệt chưa có Landmarks (.npy / .json)...'
+    ]);
     try {
-      const benchmarks = await aiApi.getBenchmarks();
-      const count = Array.isArray(benchmarks) ? benchmarks.length : 400;
-      setProcessedLog(prev => [
-        ...prev,
-        '🤖 Trích xuất vector MediaPipe Holistic 3D cho các cử chỉ...',
-        `💾 Đã đồng bộ ${count} benchmark_vectors.npy sẵn sàng cho thuật toán FastDTW`,
-        '✅ Hoàn tất tiền xử lý và đồng bộ 100% mô hình AI!'
-      ]);
+      const dbWords = await dictionaryApi.getWords().catch(() => []);
+      const result = await aiApi.preprocessBenchmarks(dbWords, {
+        slugs: specificSlug ? [specificSlug] : undefined,
+        force,
+      });
+
+      if (Array.isArray(result.logs) && result.logs.length > 0) {
+        setProcessedLog(result.logs);
+      } else {
+        setProcessedLog([
+          `✅ Hoàn tất tiền xử lý! Trích xuất mới: ${result.extracted_count || 0}, Sẵn có: ${result.already_ready || 0}, Tổng benchmark AI: ${result.total_benchmarks || 0}.`
+        ]);
+      }
+
+      if ((result.extracted_count || 0) > 0) {
+        showToast(`Đã trích xuất thành công ${result.extracted_count} từ mới sang .npy / .json sẵn sàng chấm điểm AI!`);
+      } else if ((result.failed_count || 0) === 0) {
+        showToast('Toàn bộ video từ điển đã có sẵn Landmarks AI (.npy / .json)!');
+      } else {
+        showToast(`Có ${result.failed_count} video gặp lỗi khi trích xuất, vui lòng xem log chi tiết.`);
+      }
+
+      await fetchBenchmarkStatus();
     } catch (e) {
       setProcessedLog(prev => [
         ...prev,
-        '🤖 Trích xuất vector MediaPipe Holistic 3D...',
-        '💾 Đã xuất benchmark_vectors.npy & benchmark_landmarks.json',
-        '✅ Hoàn tất tiền xử lý 100%!'
+        `❌ Lỗi kết nối hoặc trích xuất trên Python AI Service: ${e.message || 'Không xác định'}`
       ]);
+      showToast(`Lỗi tiền xử lý AI: ${e.message || 'Vui lòng kiểm tra backend-ai'}`);
     } finally {
       setIsProcessing(false);
     }
@@ -809,6 +884,86 @@ export default function AdminView() {
             </div>
           </div>
 
+          {/* Đề xuất từ Cộng đồng đủ điều kiện duyệt (≥ 10 người bỏ phiếu & ≥ 80% ủng hộ) */}
+          {eligibleCommunityWords.length > 0 && (
+            <div className="mini-card" style={{ padding: '1.15rem', marginBottom: '1rem', border: '1.5px solid #38bdf8', backgroundColor: '#f0f9ff' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                <div>
+                  <h4 style={{ fontSize: '1rem', fontWeight: 900, color: '#0369a1', margin: 0 }}>
+                    ⭐ Đề xuất Cộng đồng đủ điều kiện duyệt ({eligibleCommunityWords.length})
+                  </h4>
+                  <p style={{ fontSize: '0.78rem', color: '#475569', margin: '0.15rem 0 0 0' }}>
+                    Các từ đã đạt tối thiểu <strong>10 người bỏ phiếu</strong> và <strong>≥ 80% ủng hộ</strong> tại trang Cộng đồng.
+                  </p>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {eligibleCommunityWords.map((cw) => (
+                  <div
+                    key={cw.id}
+                    style={{
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #bae6fd',
+                      borderRadius: '12px',
+                      padding: '0.85rem 1rem',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.75rem'
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>{cw.word}</strong>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#e0f2fe', color: '#0369a1', padding: '0.12rem 0.5rem', borderRadius: 'var(--radius-pill)' }}>
+                          {cw.topicLabel || 'Cộng đồng'}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#dcfce7', color: '#15803d', padding: '0.12rem 0.5rem', borderRadius: 'var(--radius-pill)' }}>
+                          👍 {cw.upvotes}/{cw.totalVotes} phiếu ({cw.supportRate}%)
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '0.25rem' }}>
+                        Người đề xuất: <strong>{cw.authorName || 'Thành viên'}</strong> · {cw.dialect || 'Toàn quốc'}
+                        {cw.description ? ` — ${cw.description}` : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {cw.videoFront && (
+                        <button
+                          className="btn-pill btn-secondary btn-sm"
+                          style={{ fontSize: '0.75rem', color: '#0284c7', borderColor: '#bae6fd', backgroundColor: '#f0f9ff' }}
+                          onClick={() => setPreviewWord({ word: cw.word, videoFront: cw.videoFront, description: cw.description, topicLabel: cw.topicLabel, dialect: cw.dialect })}
+                        >
+                          <Play size={12} fill="#0284c7" />
+                          <span>Xem video</span>
+                        </button>
+                      )}
+                      <button
+                        className="btn-pill btn-sm"
+                        style={{ backgroundColor: '#22c55e', color: '#ffffff', border: 'none', padding: '0.3rem 0.75rem', fontSize: '0.76rem', fontWeight: 800, cursor: 'pointer' }}
+                        onClick={() => handleApproveCommunityWord(cw)}
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>Duyệt vào từ điển</span>
+                      </button>
+                      <button
+                        className="btn-pill btn-sm"
+                        style={{ backgroundColor: '#ffffff', color: '#dc2626', border: '1.5px solid #fecaca', padding: '0.3rem 0.65rem', fontSize: '0.76rem', fontWeight: 800, cursor: 'pointer' }}
+                        onClick={() => handleOpenRejectModal(cw, true)}
+                      >
+                        <XCircle size={13} />
+                        <span>Từ chối</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Contributions List Table */}
           <div className="mini-card" style={{ padding: 0, overflow: 'hidden' }}>
             {isLoadingContributions ? (
@@ -899,7 +1054,13 @@ export default function AdminView() {
                                   backgroundColor: '#f0f9ff',
                                   whiteSpace: 'nowrap'
                                 }}
-                                onClick={() => setPreviewWord({ word: c.word, videoFront: c.videoFront, description: c.description })}
+                                onClick={() => setPreviewWord({
+                                  word: c.word,
+                                  videoFront: c.videoFront,
+                                  description: c.description,
+                                  topicLabel: c.topicLabel || 'Đóng góp',
+                                  dialect: c.dialect || 'Toàn quốc'
+                                })}
                               >
                                 <Play size={11} fill="#0284c7" />
                                 <span>Xem video</span>
@@ -1070,21 +1231,115 @@ export default function AdminView() {
       {/* 2. Tiền xử lý */}
       {tab === 'preprocessing' && (
         <div className="mini-card" style={{ padding: '1.5rem' }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '0.5rem', color: '#1e293b' }}>
-            Tiền xử lý chuỗi Landmarks AI (.npy / .json)
-          </h3>
-          <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '1rem' }}>
-            Tự động trích xuất chuỗi vector landmarks 3D từ video chuẩn để tạo khuôn mẫu so khớp FastDTW.
-          </p>
-          <button
-            className="btn-pill btn-primary btn-sm"
-            style={{ marginBottom: '1rem' }}
-            onClick={triggerPreprocessing}
-            disabled={isProcessing}
-          >
-            <RefreshCw size={14} />
-            <span>{isProcessing ? 'Đang trích xuất...' : 'Khởi chạy trích xuất'}</span>
-          </button>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: '0 0 0.35rem 0', color: '#1e293b' }}>
+                Tiền xử lý chuỗi Landmarks AI (.npy / .json)
+              </h3>
+              <p style={{ fontSize: '0.85rem', color: '#64748b', margin: 0 }}>
+                Quét toàn bộ từ vựng trong Từ điển (bao gồm các từ đóng góp &amp; từ cộng đồng vừa duyệt), tự động nhận diện video chưa trích xuất và chạy MediaPipe Holistic để tạo khuôn mẫu so khớp chấm điểm AI.
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn-pill btn-secondary btn-sm"
+                onClick={fetchBenchmarkStatus}
+                disabled={isScanningBenchmarks || isProcessing}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              >
+                <RefreshCw size={14} />
+                <span>{isScanningBenchmarks ? 'Đang quét...' : 'Quét lại kho video'}</span>
+              </button>
+              <button
+                className="btn-pill btn-primary btn-sm"
+                onClick={() => triggerPreprocessing(null, false)}
+                disabled={isProcessing}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+              >
+                <Sparkles size={14} />
+                <span>{isProcessing ? 'Đang trích xuất MediaPipe...' : 'Khởi chạy trích xuất'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4 chỉ số quét thực tế */}
+          {benchmarkStatus && (
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: '0.65rem',
+              marginBottom: '1rem'
+            }}>
+              <div style={{ padding: '0.8rem', backgroundColor: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#0f172a' }}>{benchmarkStatus.total_words ?? 0}</div>
+                <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#64748b' }}>Tổng từ trong kho</div>
+              </div>
+              <div style={{ padding: '0.8rem', backgroundColor: '#f0fdf4', borderRadius: '12px', border: '1px solid #bbf7d0', textAlign: 'center' }}>
+                <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#15803d' }}>{benchmarkStatus.ready_count ?? 0}</div>
+                <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#15803d' }}>Đã sẵn .npy / .json</div>
+              </div>
+              <div style={{ padding: '0.8rem', backgroundColor: '#fffbeb', borderRadius: '12px', border: '1px solid #fde68a', textAlign: 'center' }}>
+                <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#b45309' }}>{benchmarkStatus.missing_count ?? 0}</div>
+                <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#b45309' }}>Chờ trích xuất mới</div>
+              </div>
+              <div style={{ padding: '0.8rem', backgroundColor: '#fef2f2', borderRadius: '12px', border: '1px solid #fecaca', textAlign: 'center' }}>
+                <div style={{ fontSize: '1.3rem', fontWeight: 900, color: '#b91c1c' }}>{benchmarkStatus.no_video_count ?? 0}</div>
+                <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#b91c1c' }}>Thiếu tệp video</div>
+              </div>
+            </div>
+          )}
+
+          {/* Danh sách từ mới chưa có benchmark .npy */}
+          {benchmarkStatus?.missing_words?.length > 0 && (
+            <div style={{
+              marginBottom: '1rem',
+              padding: '0.9rem 1rem',
+              borderRadius: '12px',
+              backgroundColor: '#fffbeb',
+              border: '1.5px solid #fde68a'
+            }}>
+              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#92400e', marginBottom: '0.55rem' }}>
+                🎯 Phát hiện {benchmarkStatus.missing_words.length} video mới chưa trích xuất Landmarks AI:
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: 220, overflowY: 'auto' }}>
+                {benchmarkStatus.missing_words.map((mw) => (
+                  <div
+                    key={mw.slug}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      backgroundColor: '#ffffff',
+                      padding: '0.5rem 0.75rem',
+                      borderRadius: '8px',
+                      border: '1px solid #fde68a',
+                      fontSize: '0.8rem'
+                    }}
+                  >
+                    <div>
+                      <strong style={{ color: '#0f172a' }}>{mw.word}</strong>
+                      <span style={{ color: '#64748b', marginLeft: '0.45rem', fontFamily: 'monospace' }}>
+                        [{mw.slug}]
+                      </span>
+                      <span style={{ color: '#0284c7', marginLeft: '0.5rem', fontSize: '0.74rem' }}>
+                        {mw.videoUrl}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-pill btn-primary btn-sm"
+                      disabled={isProcessing}
+                      onClick={() => triggerPreprocessing(mw.slug, true)}
+                      style={{ padding: '0.22rem 0.65rem', fontSize: '0.74rem', flexShrink: 0 }}
+                    >
+                      Trích xuất ngay
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div style={{
             backgroundColor: '#0f172a',
@@ -1093,9 +1348,14 @@ export default function AdminView() {
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace",
             fontSize: '0.82rem',
             color: '#38bdf8',
-            minHeight: 120
+            minHeight: 140,
+            maxHeight: 320,
+            overflowY: 'auto',
+            lineHeight: 1.6
           }}>
-            {processedLog.length === 0 ? 'Nhấn nút phía trên để bắt đầu...' : processedLog.map((l, i) => <div key={i}>{l}</div>)}
+            {processedLog.length === 0
+              ? 'Nhấn "Khởi chạy trích xuất" để quét và trích xuất chuỗi 75 điểm Landmarks (.npy / _meta.json) cho tất cả video mới chưa xử lý...'
+              : processedLog.map((l, i) => <div key={i}>{l}</div>)}
           </div>
         </div>
       )}
@@ -1224,14 +1484,9 @@ export default function AdminView() {
               alignItems: 'center',
               justifyContent: 'center'
             }}>
-              {previewWord.videoFront && (
-                previewWord.videoFront.endsWith('.mp4') ||
-                previewWord.videoFront.endsWith('.webm') ||
-                previewWord.videoFront.startsWith('blob:') ||
-                previewWord.videoFront.startsWith('/uploads/') ||
-                previewWord.videoFront.includes('/vsl400_videos/')
-              ) ? (
+              {isVideoUrl(previewWord.videoFront) ? (
                 <video
+                  key={previewWord.videoFront}
                   src={resolveMediaUrl(previewWord.videoFront)}
                   controls
                   autoPlay
@@ -1306,7 +1561,7 @@ export default function AdminView() {
                   Từ Chối Đóng Góp Từ Vựng
                 </h3>
                 <p style={{ fontSize: '0.78rem', color: '#64748b', margin: 0 }}>
-                  Từ vựng: <strong>"{rejectModalState.item?.word}"</strong> của {rejectModalState.item?.contributorName}
+                  Từ vựng: <strong>"{rejectModalState.item?.word}"</strong> của {rejectModalState.item?.contributorName || rejectModalState.item?.authorName || 'Thành viên'}
                 </p>
               </div>
             </div>

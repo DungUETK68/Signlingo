@@ -12,6 +12,8 @@ import { Sentence } from '../sentences/entities/sentence.entity';
 import { PracticeLog } from '../progress/entities/practice-log.entity';
 import { UserProgress } from '../progress/entities/user-progress.entity';
 import { ReviewItem } from '../adaptive/entities/review-item.entity';
+import { CommunityWord, CommunityWordStatus } from '../community/entities/community-word.entity';
+import { CommunityVote, VoteType } from '../community/entities/community-vote.entity';
 
 @Injectable()
 export class SeedService implements OnApplicationBootstrap {
@@ -34,18 +36,22 @@ export class SeedService implements OnApplicationBootstrap {
     private readonly userProgressRepository: Repository<UserProgress>,
     @InjectRepository(ReviewItem)
     private readonly reviewItemRepository: Repository<ReviewItem>,
+    @InjectRepository(CommunityWord)
+    private readonly communityWordRepository: Repository<CommunityWord>,
+    @InjectRepository(CommunityVote)
+    private readonly communityVoteRepository: Repository<CommunityVote>,
   ) {}
 
   async onApplicationBootstrap() {
-    await this.wordRepository.delete({ slug: 'chao' }).catch(() => {});
+    // Chỉ dọn dữ liệu mock legacy (không xóa từ "Chào" đã được cộng đồng/admin duyệt mới)
+    await this.wordRepository.delete({ slug: 'chao', isCustom: false }).catch(() => {});
     await this.lessonRepository.delete({ slug: 'chao-gap-go' }).catch(() => {});
-    await this.practiceLogRepository.delete({ wordSlug: 'chao' }).catch(() => {});
-    await this.reviewItemRepository.delete({ wordSlug: 'chao' }).catch(() => {});
     await this.seedUsers();
     await this.seedTopicsAndLessons();
     await this.seedWords();
     await this.seedSentences();
     await this.seedDemoActivity();
+    await this.seedCommunityDemoWord();
   }
 
   private async seedUsers() {
@@ -432,6 +438,88 @@ export class SeedService implements OnApplicationBootstrap {
       }
       this.logger.log('Đã nạp hàng đợi Spaced Repetition mẫu cho tài khoản learner.');
     }
+  }
+
+  /**
+   * Khởi tạo sẵn 1 từ đề xuất cộng đồng ("Chào") với 9 phiếu ủng hộ (100%)
+   * để kiểm thử luồng: thêm 1 phiếu ủng hộ thứ 10 -> đạt chuẩn (≥10 người & ≥80%) -> xuất hiện chờ Admin duyệt.
+   * Hoàn toàn idempotent: nếu bản ghi với video /uploads/community_chao.mp4 đã tồn tại thì giữ nguyên trạng thái/phiếu bầu.
+   */
+  private async seedCommunityDemoWord() {
+    const seededAlready = await this.communityWordRepository.findOne({
+      where: { videoFront: '/uploads/community_chao.mp4' },
+    });
+    if (seededAlready) return;
+
+    const learner = await this.userRepository.findOne({ where: { email: 'learner@signlingo.com' } });
+
+    // Nếu trước đó có bản ghi test cũ trùng slug 'chao' đang ở trạng thái VOTING với video cũ bị lỗi thì cập nhật luôn thành bản mẫu 9 phiếu chuẩn
+    const legacyVotingChao = await this.communityWordRepository.findOne({
+      where: { slug: 'chao', status: CommunityWordStatus.VOTING },
+    });
+
+    let targetWord: CommunityWord;
+    if (legacyVotingChao) {
+      legacyVotingChao.word = 'Chào';
+      legacyVotingChao.topic = 'greeting';
+      legacyVotingChao.topicLabel = 'Chào hỏi & Giao tiếp';
+      legacyVotingChao.dialect = 'Toàn quốc';
+      legacyVotingChao.description =
+        'Giơ bàn tay phải mở tự nhiên ngang tầm vai hoặc mặt, lòng bàn tay hướng ra phía trước và vẫy nhẹ nhàng để chào hỏi thân thiện.';
+      legacyVotingChao.difficulty = 'Dễ';
+      legacyVotingChao.duration = '2 phút';
+      legacyVotingChao.handShape = 'Bàn tay mở phẳng, 5 ngón tay duỗi thẳng tự nhiên';
+      legacyVotingChao.movement = 'Đưa tay lên ngang vai rồi vẫy nhẹ qua lại 1–2 nhịp';
+      legacyVotingChao.videoFront = '/uploads/community_chao.mp4';
+      legacyVotingChao.videoSide = '/uploads/community_chao.mp4';
+      legacyVotingChao.thumbnail = '/uploads/community_chao_thumb.jpg';
+      legacyVotingChao.upvotes = 9;
+      legacyVotingChao.downvotes = 0;
+      legacyVotingChao.totalVotes = 9;
+      legacyVotingChao.supportRate = 100;
+      targetWord = await this.communityWordRepository.save(legacyVotingChao);
+      await this.communityVoteRepository.delete({ wordId: targetWord.id });
+    } else {
+      const communityChao = this.communityWordRepository.create({
+        word: 'Chào',
+        slug: 'chao',
+        topic: 'greeting',
+        topicLabel: 'Chào hỏi & Giao tiếp',
+        dialect: 'Toàn quốc',
+        description:
+          'Giơ bàn tay phải mở tự nhiên ngang tầm vai hoặc mặt, lòng bàn tay hướng ra phía trước và vẫy nhẹ nhàng để chào hỏi thân thiện.',
+        difficulty: 'Dễ',
+        duration: '2 phút',
+        handShape: 'Bàn tay mở phẳng, 5 ngón tay duỗi thẳng tự nhiên',
+        movement: 'Đưa tay lên ngang vai rồi vẫy nhẹ qua lại 1–2 nhịp',
+        videoFront: '/uploads/community_chao.mp4',
+        videoSide: '/uploads/community_chao.mp4',
+        thumbnail: '/uploads/community_chao_thumb.jpg',
+        status: CommunityWordStatus.VOTING,
+        upvotes: 9,
+        downvotes: 0,
+        totalVotes: 9,
+        supportRate: 100,
+        userId: learner?.id || null,
+        authorName: learner?.fullName || 'Nguyễn Văn Học',
+        authorEmail: learner?.email || 'learner@signlingo.com',
+      });
+      targetWord = await this.communityWordRepository.save(communityChao);
+    }
+
+    // Tạo 9 bản ghi phiếu bầu thật trong community_votes để khi người dùng thứ 10 vote, hệ thống đếm chuẩn thành 10 phiếu
+    const seedVotes = Array.from({ length: 9 }, (_, i) =>
+      this.communityVoteRepository.create({
+        wordId: targetWord.id,
+        userId: `seed-community-voter-${i + 1}`,
+        voteType: VoteType.UP,
+      }),
+    );
+    await this.communityVoteRepository.save(seedVotes);
+
+    this.logger.log(
+      'Đã khởi tạo sẵn đề xuất cộng đồng "Chào" với 9 phiếu ủng hộ (video: /uploads/community_chao.mp4).',
+    );
   }
 }
 

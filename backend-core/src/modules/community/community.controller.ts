@@ -13,7 +13,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { CommunityService } from './community.service';
 import { CreateCommunityWordDto, VoteCommunityWordDto, ReviewCommunityWordDto } from './dto/community.dto';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtAuthGuard, OptionalJwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../users/entities/user.entity';
@@ -32,6 +32,7 @@ export class CommunityController {
   }
 
   @ApiOperation({ summary: 'Lấy danh sách từ vựng cộng đồng' })
+  @UseGuards(OptionalJwtAuthGuard)
   @Get()
   findAll(
     @Query('search') search?: string,
@@ -50,7 +51,7 @@ export class CommunityController {
     return this.communityService.findMy(req.user?.id);
   }
 
-  @ApiOperation({ summary: 'Admin lấy danh sách từ đạt điều kiện duyệt (> 80% ủng hộ)' })
+  @ApiOperation({ summary: 'Admin lấy danh sách từ đạt điều kiện duyệt (≥ 10 người bỏ phiếu và ≥ 80% ủng hộ)' })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
@@ -60,6 +61,7 @@ export class CommunityController {
   }
 
   @ApiOperation({ summary: 'Xem chi tiết một từ cộng đồng' })
+  @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
   findOne(@Param('id') id: string, @Request() req?: any) {
     const currentUserId = req?.user?.id;

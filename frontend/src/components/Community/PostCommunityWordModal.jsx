@@ -130,25 +130,27 @@ export default function PostCommunityWordModal({ isOpen, onClose, onSuccess }) {
 
     try {
       let finalVideoFront = '';
+      let finalThumbnail = '';
 
       if (videoMethod === 'upload') {
-        if (videoFile) {
-          try {
-            const uploadRes = await uploadVideoFile(videoFile);
-            finalVideoFront = typeof uploadRes === 'string' 
-              ? uploadRes 
-              : (uploadRes?.videoUrl || uploadRes?.previewUrl || '');
-          } catch (uploadErr) {
-            console.warn('Lỗi upload video máy chủ Python AI, lưu URL tạm thời:', uploadErr);
-            finalVideoFront = typeof videoPreviewUrl === 'string' ? videoPreviewUrl : '';
-          }
+        if (!videoFile) {
+          setErrorMsg('Vui lòng chọn tệp video cử chỉ ký hiệu trước khi đăng!');
+          setIsSubmitting(false);
+          return;
+        }
+        const uploadRes = await uploadVideoFile(videoFile);
+        finalVideoFront = typeof uploadRes === 'string'
+          ? uploadRes
+          : (uploadRes?.videoUrl || '');
+        finalThumbnail = uploadRes?.thumbnailUrl || '';
+        if (!finalVideoFront || finalVideoFront.startsWith('blob:')) {
+          throw new Error('Không thể tải video lên máy chủ. Vui lòng thử lại!');
         }
       } else {
         finalVideoFront = typeof videoUrl === 'string' ? videoUrl.trim() : '';
-      }
-
-      if (!finalVideoFront) {
-        finalVideoFront = typeof videoPreviewUrl === 'string' ? videoPreviewUrl : '';
+        if (finalVideoFront.startsWith('blob:')) {
+          throw new Error('Đường dẫn video không hợp lệ. Vui lòng tải tệp video trực tiếp hoặc nhập URL công khai.');
+        }
       }
 
       const payload = {
@@ -162,6 +164,8 @@ export default function PostCommunityWordModal({ isOpen, onClose, onSuccess }) {
         handShape: handShape.trim(),
         movement: movement.trim(),
         videoFront: finalVideoFront,
+        videoSide: finalVideoFront,
+        thumbnail: finalThumbnail || undefined,
       };
 
       await communityApi.createWord(payload);
@@ -224,7 +228,7 @@ export default function PostCommunityWordModal({ isOpen, onClose, onSuccess }) {
                 Đăng Từ Ký Hiệu Mới Lên Cộng Đồng
               </h3>
               <p style={{ margin: '0.15rem 0 0 0', fontSize: '0.78rem', color: '#e0f2fe' }}>
-                Đề xuất từ mới để cộng đồng bình chọn. Đạt từ 80% ủng hộ sẽ được Admin duyệt vào Từ điển!
+                Đề xuất từ mới để cộng đồng bình chọn. Đạt tối thiểu 10 người bỏ phiếu và từ 80% ủng hộ trở lên sẽ được Admin duyệt vào Từ điển!
               </p>
             </div>
           </div>

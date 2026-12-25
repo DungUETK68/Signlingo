@@ -48,6 +48,7 @@ describe('CommunityService (Crowd Voting & 80% Approval Flow)', () => {
       save: jest.fn(async (d) => d),
     };
     lessonRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((d) => ({ id: 'l-comm', ...d })),
       save: jest.fn(async (d) => d),
     };
@@ -115,28 +116,44 @@ describe('CommunityService (Crowd Voting & 80% Approval Flow)', () => {
     expect(r3.supportRate).toBe(60);
   });
 
-  it('TC-COMM-03: getEligibleForAdmin lọc đúng các từ đạt >= 80% ủng hộ và đang ở trạng thái VOTING', async () => {
+  it('TC-COMM-03: getEligibleForAdmin lọc đúng các từ đạt >= 10 người bỏ phiếu, >= 80% ủng hộ và đang ở trạng thái VOTING', async () => {
     await service.getEligibleForAdmin('trà');
     expect(mockQb.where).toHaveBeenCalledWith('cw.status = :status', {
       status: CommunityWordStatus.VOTING,
     });
-    expect(mockQb.andWhere).toHaveBeenCalledWith('cw.supportRate >= 80');
-    expect(mockQb.andWhere).toHaveBeenCalledWith('cw.totalVotes >= 1');
+    expect(mockQb.andWhere).toHaveBeenCalledWith('cw.supportRate >= :minSupportRate', { minSupportRate: 80 });
+    expect(mockQb.andWhere).toHaveBeenCalledWith('cw.totalVotes >= :minVotes', { minVotes: 10 });
   });
 
-  it('TC-COMM-04: approve chuyển từ cộng đồng vào từ điển chính thức, reject từ chối và delete dọn sạch cả vote lẫn từ', async () => {
+  it('TC-COMM-04: approve chặn từ chưa đủ 10 phiếu, duyệt từ đủ chuẩn vào từ điển chính thức, reject từ chối và delete dọn sạch cả vote lẫn từ', async () => {
+    // Chặn duyệt khi chưa đủ 10 phiếu bầu
+    cwRepo.findOne.mockResolvedValueOnce({
+      id: 'cw-under-10',
+      word: 'Chào',
+      slug: 'chao',
+      totalVotes: 9,
+      upvotes: 9,
+      supportRate: 100,
+      status: CommunityWordStatus.VOTING,
+    });
+    await expect(service.approve('cw-under-10')).rejects.toThrow(BadRequestException);
+
+    // Đủ >= 10 phiếu & >= 80% ủng hộ -> duyệt thành công
     cwRepo.findOne.mockResolvedValueOnce({
       id: 'cw-1',
       word: 'Bánh Tráng Trộn',
       slug: 'banh-trang-tron',
       topic: 'food',
       topicLabel: 'Ẩm thực',
+      totalVotes: 10,
+      upvotes: 9,
+      supportRate: 90,
       status: CommunityWordStatus.VOTING,
     });
     wordRepo.findOne.mockResolvedValueOnce(null);
     topicRepo.findOne.mockResolvedValueOnce({ id: 't-food', title: 'Ẩm thực' });
 
-    const approved = await service.approve('cw-1', { feedback: 'Đạt trên 80% bình chọn!' });
+    const approved = await service.approve('cw-1', { feedback: 'Đạt tối thiểu 10 phiếu và trên 80% bình chọn!' });
     expect(approved.success).toBe(true);
     expect(approved.communityWord.status).toBe(CommunityWordStatus.APPROVED);
     expect(approved.officialWord?.name).toBe('Bánh Tráng Trộn');

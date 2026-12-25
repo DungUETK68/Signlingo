@@ -150,6 +150,13 @@ describe('Modals (WordDetail, AddWord, Contribute, Community) & Detail/Session V
     const wordInput = screen.getAllByRole('textbox')[0];
     fireEvent.change(wordInput, { target: { value: 'Trà Chanh Giã Tay' } });
     fireEvent.submit(form);
+    expect(screen.getByText(/Vui lòng chọn tệp video cử chỉ ký hiệu trước khi đăng/i)).toBeInTheDocument();
+
+    // Chuyển sang nhập URL video hợp lệ và đăng thành công
+    fireEvent.click(screen.getByRole('button', { name: /Nhập link URL/i }));
+    const urlInput = screen.getByPlaceholderText(/Dán đường dẫn video/i);
+    fireEvent.change(urlInput, { target: { value: '/uploads/community_chao.mp4' } });
+    fireEvent.submit(form);
 
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalled();
